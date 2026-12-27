@@ -1,7 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", "schedule:weekly"],
-  "ignorePaths": ["**/vendor/**", "**/testdata/**", ".devcontainer/**"],
+  "ignorePaths": ["**/vendor/**", "**/testdata/**", "tools/fixtures/**", ".devcontainer/**"],
   "postUpdateOptions": ["gomodTidy"],
   "packageRules": [
     {
