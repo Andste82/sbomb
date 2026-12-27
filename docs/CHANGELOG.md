@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.20.0
+
+### Built with a supported Go, and macOS 13 is the oldest macOS
+
+Releases were built with Go 1.22, which no longer gets security fixes. A binary
+built with it reaches five known vulnerabilities in Go's standard library
+(GO-2026-6218, GO-2026-6088, GO-2026-4601, GO-2025-4010 and GO-2025-3956).
+This release is built with Go 1.27.5, in which `govulncheck` finds none that
+sbomb reaches, and CI now checks that on every change and every week.
+
+Go 1.27 needs macOS 13 Ventura or later and, on Linux, kernel 3.2 or later, and
+so do these binaries. Building sbomb from source needs Go 1.26.
 
 ### SPDX 2.3
 
@@ -259,8 +270,7 @@ Every SPDX document is checked against the official 3.0.1 schema and the rules
 of the specification before it is written. The SPDX project's own SHACL
 validator has no Go implementation, so CI runs it on every SPDX golden instead.
 Deviations D48 to D55 record where the implementation departs from the plan or
-the specification, among them that SPDX output does not meet the performance
-budgets yet.
+the specification.
 
 ### generate and self take --format
 
@@ -293,10 +303,8 @@ a relationship's targets, a document defines at most one `SpdxDocument`, a VEX
 statement uses the relationship type its class is restricted to and comes from
 a vulnerability, and a not-affected statement gives a justification or an
 impact statement. A schema failure names the value that is wrong, not every
-correct property of the same element besides it. An SPDX 2.3 document is
-recognised and refused by name until 2.3 support follows, instead of being
-reported as unrecognised. Exit code 4 means a failed validation in either
-format.
+correct property of the same element besides it. Exit code 4 means a failed
+validation in either format.
 
 `explain --component --sbom` reads an SPDX document as well, and `--bom-ref`
 accepts an SPDX element IRI.
