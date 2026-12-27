@@ -1,0 +1,46 @@
+name: govulncheck
+
+# Weekly as well as on every change: a vulnerability is published without a
+# commit here, and a quiet repository would otherwise never hear of it.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  govulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Kept current by the custom manager in renovate.json.
+      GOVULNCHECK_VERSION: v1.11.0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install govulncheck
+        # Built with the toolchain go.mod names: left to itself, go install
+        # picks the one govulncheck's own go.mod asks for, and a govulncheck
+        # built with an older Go cannot read a newer standard library.
+        run: GOTOOLCHAIN="$(go env GOVERSION)" go install "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION"
+      - name: No known vulnerability is reachable
+        # Once per released operating system, because the standard library
+        # sbomb reaches differs between them.
+        run: |
+          status=0
+          for goos in linux windows darwin; do
+            echo "== $goos"
+            GOOS=$goos govulncheck ./... || status=1
+          done
+          exit "$status"
