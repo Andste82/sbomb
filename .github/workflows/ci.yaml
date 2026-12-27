@@ -296,7 +296,7 @@ jobs:
           go-version-file: go.mod
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.15"
       - name: Install the pinned validators
         # Every package is pinned, the engines among the transitive
         # dependencies included, so that no release upstream can change a
