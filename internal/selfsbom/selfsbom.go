@@ -560,12 +560,12 @@ func (s *licenceSource) label(path string) string {
 
 func unknownLicence(componentID string) (domain.LicenseFinding, []domain.Finding) {
 	return domain.LicenseFinding{
-			Name:     "NOASSERTION",
-			Evidence: "unknown",
-			Reason:   license.ReasonNoEvidence,
-		}, []domain.Finding{componentFinding("UNKNOWN_LICENSE", domain.SeverityWarning, componentID,
-			"no licence evidence was found for this component",
-			"Point --module-dir at a module with a vendor directory and --goroot at the toolchain, or curate with --license.")}
+		Name:     "NOASSERTION",
+		Evidence: "unknown",
+		Reason:   license.ReasonNoEvidence,
+	}, []domain.Finding{componentFinding("UNKNOWN_LICENSE", domain.SeverityWarning, componentID,
+		"no licence evidence was found for this component",
+		"Point --module-dir at a module with a vendor directory and --goroot at the toolchain, or curate with --license.")}
 }
 
 func annotateLicence(component *domain.Component, finding domain.LicenseFinding) {
