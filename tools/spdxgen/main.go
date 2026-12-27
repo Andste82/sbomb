@@ -8,6 +8,9 @@
 //	go run ./tools/spdxgen              regenerate the digest table and the templates
 //	go run ./tools/spdxgen --check      fail if either has drifted
 //
+// The source is the latest release of the list, not its main branch, which
+// carries licenses that may still change before they are released.
+//
 // Two artifacts come out of the same download. The digest table is technique 2
 // of section 22.3: hashes only, no texts. The template blob is technique 4
 // (deviation D18): the standardLicenseTemplate of every license, gzipped and
@@ -41,7 +44,15 @@ import (
 	"github.com/example/sbomb/internal/license"
 )
 
-const defaultSource = "https://raw.githubusercontent.com/spdx/license-list-data/main/json"
+const (
+	latestRelease = "https://github.com/spdx/license-list-data/releases/latest"
+	releaseSource = "https://raw.githubusercontent.com/spdx/license-list-data/%s/json"
+)
+
+// exitDrift is the status of a check that found drift. Every other failure,
+// such as a list that could not be fetched, exits 1 and says nothing about
+// the committed table.
+const exitDrift = 3
 
 type licenseIndex struct {
 	Version  string `json:"licenseListVersion"`
@@ -59,12 +70,21 @@ type licenseDetail struct {
 }
 
 func main() {
-	source := flag.String("source", defaultSource, "base URL of the SPDX license list JSON")
+	source := flag.String("source", "", "base URL of the SPDX license list JSON (default: the latest release)")
 	output := flag.String("output", filepath.Join("internal", "license", "spdxhashes.go"), "generated file")
 	templateOutput := flag.String("templates", filepath.Join("internal", "license", "spdxtemplates.gz"), "generated template blob")
 	check := flag.Bool("check", false, "verify the committed table instead of writing it")
 	workers := flag.Int("workers", 16, "concurrent downloads")
 	flag.Parse()
+
+	if *source == "" {
+		tag, err := latestTag(&http.Client{Timeout: 30 * time.Second}, latestRelease)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "spdxgen: finding the latest release:", err)
+			os.Exit(1)
+		}
+		*source = fmt.Sprintf(releaseSource, tag)
+	}
 
 	generated, templates, err := generate(*source, *workers)
 	if err != nil {
@@ -79,8 +99,8 @@ func main() {
 			os.Exit(1)
 		}
 		if string(committed) != generated {
-			fmt.Fprintf(os.Stderr, "spdxgen: %s is out of date; run: go run ./tools/spdxgen\n", *output)
-			os.Exit(1)
+			fmt.Fprintf(os.Stderr, "spdxgen: %s is out of date with %s; run: go run ./tools/spdxgen\n", *output, *source)
+			os.Exit(exitDrift)
 		}
 		// The blob is compared by what it means, not by its bytes: gzip output
 		// depends on the compressor, and a Go release that changes it would
@@ -93,9 +113,9 @@ func main() {
 		same, reason := sameTemplates(committedTemplates, templates)
 		if !same {
 			fmt.Fprintf(os.Stderr, "spdxgen: %s is out of date (%s); run: go run ./tools/spdxgen\n", *templateOutput, reason)
-			os.Exit(1)
+			os.Exit(exitDrift)
 		}
-		fmt.Println("spdxgen: the embedded license table and templates match the current SPDX list")
+		fmt.Println("spdxgen: the embedded license table and templates match", *source)
 		return
 	}
 
@@ -319,6 +339,25 @@ func preferID(candidate, existing string, deprecated map[string]bool) bool {
 		return !deprecated[candidate]
 	}
 	return candidate < existing
+}
+
+// latestTag reads the tag of the latest release from the redirect GitHub
+// answers with. Unlike the API, that needs no token and has no hourly limit.
+func latestTag(client *http.Client, url string) (string, error) {
+	response, err := client.Head(url)
+	if err != nil {
+		return "", err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("%s: %s", url, response.Status)
+	}
+	final := response.Request.URL.Path
+	_, tag, found := strings.Cut(final, "/releases/tag/")
+	if !found || tag == "" {
+		return "", fmt.Errorf("%s led to %s, which names no release", url, final)
+	}
+	return tag, nil
 }
 
 func fetchJSON(client *http.Client, url string, into any) error {

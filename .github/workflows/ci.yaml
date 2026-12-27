@@ -416,20 +416,6 @@ jobs:
           done
           exit "$status"
 
-  # The SPDX license list changes upstream, so drift here is information, not
-  # a reason to block a pull request. It is checked separately for that reason.
-  spdx-drift:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-      - name: Matches the upstream SPDX list
-        run: go run -mod=mod ./tools/spdxgen --check
-
   # The end-to-end CMake integration is behind a build tag because it needs a
   # real cmake on PATH.
   end-to-end:

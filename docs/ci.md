@@ -106,13 +106,14 @@ same in every workflow.
 | | | `performance-budget` | Measures the 10,000-translation-unit case against its time and memory limits; catches scalability regressions. The same case is measured as SPDX 3.0.1 and as SPDX 2.3 too, and blocks as well. |
 | | | `documentation` | Checks generated catalogues and loads documented configs; prevents docs from describing unsupported behavior. |
 | | | `spdx-conformance` | Holds every SPDX golden document to the SPDX project's own validators: for 3.0.1 an independent JSON schema validator and the SHACL model, for 2.3 the same JSON schema validator against the 2.3 schema and the SPDX reference implementation (`pyspdxtools`), with every Python package pinned, the validation engines they depend on included (`scripts/spdx-conformance-requirements.txt`); known-bad probes must fail, each with one defect a named validator must refuse, so that no validator could pass by accepting everything. sbomb checks its documents itself, but those rules are a paraphrase of the model, and this catches a paraphrase wrong in the same way as the writer. |
-| | | `spdx-drift` | Runs `spdxgen --check` against current SPDX data; verifies generated hashes and templates stay current so known licenses do not become `NOASSERTION` (informational). |
 | | | `end-to-end` | Runs the real CMake integration with a toolchain; catches wiring errors package tests cannot exercise. |
 | | | `install-script` | Runs `install.sh` against the real published release on Linux and macOS, the way a new user does. |
 | | | `install-script-windows` | The same for `install.ps1` on Windows. |
 | | | `cmake-fetchcontent` | Pulls the CMake bundle built from this tree through FetchContent and lets it fetch the published binary; checks that path before a release carries it. |
 | `determinism` | `main`, pull request | `hash` | Repeats the same build on Linux and Windows targets, as CycloneDX 1.6 and 1.7 and as SPDX 2.3 and 3.0.1 with a pinned `SOURCE_DATE_EPOCH`, and a Windows-flavor unity build six times in each of CycloneDX 1.6, SPDX 2.3 and SPDX 3.0.1; detects timestamps or ordering that change output. Keeps the documents it hashed, so a disagreement can be diffed. |
 | | | `compare` | Compares hashes across platforms; proves equivalent evidence produces equivalent SBOM bytes. |
+| `govulncheck` | `main`, pull request, weekly | `govulncheck` | Looks for known vulnerabilities the code reaches, the Go standard library included, once per released operating system; weekly too, because they are published without a commit here. |
+| `spdx-drift` | weekly; pull request, when it touches the license table | `license-list` | Runs `spdxgen --check` against the latest SPDX license list release; the weekly run opens an issue when the embedded table is behind, or updates the open one, so known licenses do not become `NOASSERTION` unnoticed. |
 | `pages` | `main`, when the install scripts or `docs/site` change | `publish` | Checks both install scripts parse, then publishes them with the configuration schema to GitHub Pages; keeps the install URL stable and the served copy equal to the tree. |
 | `release` | `v*` tag | `publish` | Rebuilds five targets, validates versions, checksums and self-SBOMs, then publishes; protects the release artifact set. |
 | `smoke-test` | called by `release` | `run` | Downloads and runs the published binaries on Linux and Windows; catches packaging or upload errors source CI cannot see. |
@@ -126,10 +127,10 @@ default `GITHUB_TOKEN`.
 
 Cutting a release is written down in `.claude/skills/release`.
 
-`release` is the only workflow that can write to the repository; `pages` can
-deploy the site and nothing else, and the others are read-only. `spdx-drift` is
-the only job that may fail without blocking, because the SPDX list changes
-upstream.
+`release` is the only workflow that can write to the repository's contents; `pages` can
+deploy the site and nothing else, `spdx-drift` can write issues, and the others
+are read-only. `spdx-drift` is not part of `ci`, because the SPDX list changes
+upstream and says nothing about the pull request at hand.
 
 A release carries five executables -- linux/amd64, linux/arm64, windows/amd64,
 darwin/amd64 and darwin/arm64 -- a CycloneDX SBOM beside each one, and the
