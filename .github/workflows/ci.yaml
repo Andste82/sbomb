@@ -301,7 +301,11 @@ jobs:
         # Every package is pinned, the engines among the transitive
         # dependencies included, so that no release upstream can change a
         # verdict on the goldens (scripts/spdx-conformance-requirements.txt).
-        run: python3 -m pip install --no-deps -r scripts/spdx-conformance-requirements.txt
+        # --no-deps installs a set that does not fit together without a word,
+        # so pip check has to say it: a bot bumps these pins one by one.
+        run: |
+          python3 -m pip install --no-deps -r scripts/spdx-conformance-requirements.txt
+          python3 -m pip check
       - name: The goldens are what the tool writes
         run: go test ./cmd/sbomb -run 'TestSpdx|TestTheSyntheticDocumentGolden|TestTheSpdxDocumentLosesNothing' -count 1
       - name: The goldens pass the SPDX JSON schema

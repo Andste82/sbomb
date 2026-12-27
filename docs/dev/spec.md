@@ -2497,7 +2497,7 @@ docs/
 .github/actions/sbomb/
 ```
 
-Module path: `github.com/<org>/sbomb`. Minimum Go version: **1.22**.
+Module path: `github.com/<org>/sbomb`. Minimum Go version: **1.26**.
 
 ### 36.1 Output Format Abstraction
 
