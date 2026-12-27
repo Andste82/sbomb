@@ -1,0 +1,74 @@
+name: spdx-drift
+
+# The SPDX license list changes upstream, on its own schedule. A pull request
+# is checked only when it touches the table or its generator.
+on:
+  schedule:
+    - cron: '37 5 * * 1'
+  pull_request:
+    paths:
+      - .github/workflows/spdx-drift.yaml
+      - internal/license/spdxhashes.go
+      - internal/license/spdxtemplates.gz
+      - tools/spdxgen/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+# Never two at once, or both could open the issue.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  license-list:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Matches the latest SPDX license list release
+        id: check
+        # Built rather than run with go run, which turns every exit status
+        # into 1. Status 3 is drift; anything else is a check that could not
+        # be made, and must not open an issue.
+        run: |
+          go build -o "$RUNNER_TEMP/spdxgen" ./tools/spdxgen
+          set +e
+          "$RUNNER_TEMP/spdxgen" --check 2>&1 | tee "$RUNNER_TEMP/result.txt"
+          status=${PIPESTATUS[0]}
+          if [ "$status" -eq 3 ]; then
+            echo "drift=true" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$status"
+      - name: Open or update the issue
+        if: failure() && steps.check.outputs.drift == 'true' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: The embedded SPDX license list is out of date
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          {
+            echo 'The embedded license table no longer matches the latest release of the SPDX license list:'
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/result.txt"
+            echo '```'
+            echo
+            echo 'Run `go run ./tools/spdxgen`, review the changed licenses and open a pull request. A new list can change which license sbomb detects.'
+            echo
+            echo "Found by $RUN_URL"
+          } > "$RUNNER_TEMP/body.md"
+          number=$(gh issue list --state open --author 'app/github-actions' --limit 100 --json number,title \
+            --jq 'map(select(.title == env.TITLE)) | .[0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh issue create --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
+          fi
