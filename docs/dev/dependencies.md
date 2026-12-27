@@ -50,9 +50,9 @@ dependency for any of those requires a recorded deviation.
   devcontainer's included, downloads that toolchain on first use.
 - **Renovate** (`renovate.json`) proposes updates for the Go modules, the
   toolchain, the GitHub Actions, the Python validators and govulncheck itself.
-  It leaves `testdata/` and `.devcontainer/` alone: the fixture corpus is
-  generated with the versions pinned there, so those move only together with a
-  regenerated corpus.
+  It leaves `testdata/`, `tools/fixtures/` and `.devcontainer/` alone: the
+  fixture corpus is generated from the projects and with the versions pinned
+  there, so those move only together with a regenerated corpus.
 - **govulncheck** (`.github/workflows/govulncheck.yaml`) runs on every pull
   request, on main and once a week, for each operating system sbomb is released
   for. It fails only for a known vulnerability that sbomb's code reaches,
