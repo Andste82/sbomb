@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Projects behind a symbolic link are read
+
+A project reached through a symbolic link lost the hashes of its files and most
+of its licences, and the run did not say so. On macOS that includes everything
+below `/tmp` and `/var`. sbomb took each file for a link out of the project;
+now it follows links within the project, the build directory and the other
+known locations, as section 7.6 of the specification asks.
+
+A link that leads out of all of them is still not read, and the run now reports
+it as `MISSING_FILE_HASH`. A policy with `failOnMissingHash` can therefore fail
+where it passed before.
+
 ## 0.20.0
 
 ### Built with a supported Go, and macOS 13 is the oldest macOS

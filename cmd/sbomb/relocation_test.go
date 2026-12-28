@@ -175,6 +175,35 @@ func TestRelocationChangesNoIdentity(t *testing.T) {
 	}
 }
 
+// A project reached through a symbolic link is the same project: the document
+// is the one the direct path gives, hashes and licences included. Every file
+// used to count as a link out of the project, and the run said nothing.
+func TestAProjectBehindASymlinkGivesTheSameDocument(t *testing.T) {
+	sources := testutil.CorpusSourceTreeCopy(t)
+	link := filepath.Join(t.TempDir(), "linked")
+	if err := os.Symlink(sources, link); err != nil {
+		t.Skipf("symlinks are not available: %v", err)
+	}
+	buildDir := testutil.CorpusBuildDir(t, "gcc-ninja", "p14-foss")
+	run := func(sourceDir string) []byte {
+		t.Helper()
+		output := filepath.Join(t.TempDir(), "out.cdx.json")
+		code, _, stderr := execute([]string{"generate", "--build-dir", buildDir, "--source-dir", sourceDir,
+			"--policy", "lenient", "--output", output, "--reproducible"})
+		if code != 0 || stderr != "" {
+			t.Fatalf("generate = code %d, stderr %q", code, stderr)
+		}
+		return mustRead(t, output)
+	}
+	direct, linked := run(sources), run(link)
+	if !bytes.Contains(direct, []byte("SHA-256")) {
+		t.Fatal("the direct run hashed nothing, so there is nothing to compare")
+	}
+	if !bytes.Equal(direct, linked) {
+		t.Error("the project behind a symbolic link gave a different document")
+	}
+}
+
 // Section 7.9 rule 5: a source tree that is not there is a finding, once, and
 // nothing else about the run changes. Before this milestone the licences were
 // NOASSERTION and no finding said why.

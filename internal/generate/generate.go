@@ -593,7 +593,10 @@ func RunWithOptions(cfg config.Config, buildDir string, reproducible bool, optio
 			}
 		}
 	}
-	used, hashFindings := hashUsedFiles(used, b.physical, options.Limits, logger, copyrights.observe, digests, b.counters)
+	// The physical roots beside the registered ones: in a relocated run the
+	// anchors carry the paths of the build host, and the files lie here.
+	linkRoots := append(anchorRootList(anchorResult), physicalSourceRoot, absolutePath(buildDir))
+	used, hashFindings := hashUsedFiles(used, b.physical, linkRoots, options.Limits, logger, copyrights.observe, digests, b.counters)
 	findings = append(findings, hashFindings...)
 
 	// Staleness: the hashes describe the files as they are now, which is only
