@@ -1,0 +1,456 @@
+name: Installation
+
+# Does every documented way to get sbomb work?
+# Called by ci.yaml, which says when it runs.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  # The install script is the first thing a new user runs, so it is tested the
+  # way they run it: against the real published release, on the platforms it
+  # claims to support. Anything less tests a mock of the thing that breaks.
+  install-script:
+    name: Install script on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            os: Linux
+          - runner: macos-latest
+            os: macOS
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Clean, and parses as POSIX sh
+        if: runner.os == 'Linux'
+        run: |
+          sh -n install.sh
+          shellcheck install.sh
+      - name: Installs the latest release
+        run: |
+          set -eu
+          ./install.sh --bin-dir "$PWD/latest-bin" --with-sbom
+          "$PWD/latest-bin/sbomb" version
+          test -s "$PWD/latest-bin/sbomb.cdx.json"
+      - name: Installs a pinned version, with and without the v
+        run: |
+          set -eu
+          ./install.sh --version v0.11.0 --bin-dir "$PWD/pinned-bin"
+          "$PWD/pinned-bin/sbomb" version | grep -q '0\.11\.0'
+          ./install.sh --version 0.11.0 --bin-dir "$PWD/bare-bin"
+          "$PWD/bare-bin/sbomb" version | grep -q '0\.11\.0'
+      - name: A download that failed is not reported as a file that is missing
+        run: |
+          set -eu
+          # A server that answers 404 for one path and 503 for another, so the
+          # two failures are real answers rather than a reading of the source.
+          # Confusing them is what made a transient failure during the v0.18.2
+          # release read as a release with no SHA256SUMS in it.
+          #
+          # It binds port 0 and reports what it got, so the step cannot collide
+          # with anything else on the runner.
+          python3 - > "$RUNNER_TEMP/port" <<'PY' &
+          import http.server, socketserver, sys
+          class H(http.server.BaseHTTPRequestHandler):
+              def do_GET(self):
+                  self.send_response(503 if self.path.startswith('/boom') else 404)
+                  self.end_headers()
+              def log_message(self, *a): pass
+          srv = socketserver.TCPServer(('127.0.0.1', 0), H)
+          print(srv.server_address[1], flush=True)
+          srv.serve_forever()
+          PY
+          server=$!
+          trap 'kill $server 2>/dev/null || true' EXIT
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            port=$(cat "$RUNNER_TEMP/port" 2>/dev/null || true)
+            [ -n "$port" ] && break
+            sleep 1
+          done
+          test -n "$port"
+
+          # fetch() and fail() are taken out of the installer rather than
+          # reimplemented, so this tests what ships.
+          eval "$(sed -n '/^fail() {/,/^}/p' install.sh)"
+          eval "$(sed -n '/^fetch() {/,/^}/p' install.sh)"
+
+          missing=$(fetch "http://127.0.0.1:$port/gone" /dev/null SHA256SUMS 2>&1) || true
+          case "$missing" in
+            *"is not there"*) ;;
+            *) echo "a 404 was reported as: $missing" >&2; exit 1 ;;
+          esac
+
+          transient=$(fetch "http://127.0.0.1:$port/boom" /dev/null SHA256SUMS 2>&1) || true
+          case "$transient" in
+            *"worth retrying"*) ;;
+            *) echo "a 503 was reported as: $transient" >&2; exit 1 ;;
+          esac
+          # The one that must not happen: a transient failure claiming the file
+          # is not in the release.
+          case "$transient" in
+            *"is not there"*) echo "a 503 was reported as a missing file" >&2; exit 1 ;;
+          esac
+      - name: Refuses a release that does not exist
+        run: |
+          set -eu
+          if ./install.sh --version v0.0.0-nope --bin-dir "$PWD/nope-bin" 2>/dev/null; then
+            echo "the installer accepted a release that does not exist" >&2
+            exit 1
+          fi
+          test ! -e "$PWD/nope-bin/sbomb"
+
+  install-script-windows:
+    name: Install script on Windows
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Installs the latest release
+        shell: pwsh
+        run: |
+          ./install.ps1 -BinDir "$PWD/bin" -WithSbom
+          & "$PWD/bin/sbomb.exe" version
+          if (-not (Test-Path "$PWD/bin/sbomb.cdx.json")) { throw "no SBOM installed" }
+      - name: Installs a pinned version
+        shell: pwsh
+        run: |
+          ./install.ps1 -Version 0.11.0 -BinDir "$PWD/pinned"
+          $reported = & "$PWD/pinned/sbomb.exe" version
+          if ($reported -notmatch '0\.11\.0') { throw "reported $reported" }
+
+  # The other way in: FetchContent pulls the CMake bundle, which fetches the
+  # binary for the host and defines sbomb_enable. Tested against a bundle built
+  # here rather than a published one, so the path is checked before a release
+  # carries it -- the binary it downloads is the real published release.
+  cmake-fetchcontent:
+    name: Download through CMake
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build the bundle
+        run: VERSION=v0.11.0 scripts/release.sh build
+      - name: A consumer project fetches it and produces an SBOM
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/consumer"
+          mkdir -p "$work/src"
+          echo 'int main(void){return 0;}' > "$work/src/main.c"
+          echo '{"project":{"name":"fc-demo"},"build":{"dir":"build"}}' > "$work/sbomb.json"
+          cat > "$work/CMakeLists.txt" <<EOF
+          cmake_minimum_required(VERSION 3.27)
+          project(fc_demo C)
+          include(FetchContent)
+          FetchContent_Declare(sbomb URL file://$PWD/dist/0.11.0/sbomb-cmake.tar.gz)
+          FetchContent_MakeAvailable(sbomb)
+          add_executable(app src/main.c)
+          sbomb_enable(TARGET app POLICY lenient CONFIG "\${CMAKE_SOURCE_DIR}/sbomb.json")
+          EOF
+          cmake -S "$work" -B "$work/build"
+          cmake --build "$work/build"
+          cmake --build "$work/build" --target sbomb
+          test -s "$work/build/sbom/app.cdx.json"
+          # The binary it fetched has to be the one for this host, and verified.
+          test -x "$work/build/_sbomb/v0.11.0/sbomb-linux-amd64"
+      - name: Without CONFIG, and without a default file, an empty --config is passed
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/noconfig"
+          mkdir -p "$work/src"
+          echo 'int main(void){return 0;}' > "$work/src/main.c"
+          cat > "$work/CMakeLists.txt" <<EOF
+          cmake_minimum_required(VERSION 3.27)
+          project(noconfig C)
+          list(APPEND CMAKE_MODULE_PATH "$PWD/cmake")
+          include(Sbomb)
+          add_executable(app src/main.c)
+          add_library(stat STATIC src/main.c)
+          sbomb_enable(TARGET app POLICY lenient)
+          sbomb_enable(TARGET stat POLICY lenient)
+          EOF
+          cmake -S "$work" -B "$work/build" \
+            -DSBOMB_EXECUTABLE="$PWD/dist/0.11.0/sbomb-linux-amd64" > "$work/configure.txt"
+          # A cache default that leaks in when nobody asked for it turns every
+          # project without that file into a build failure.
+          if grep -Eq -- '--config(=[^ ]| +[^- ])' "$work/build/CMakeFiles/sbomb-app.dir/build.make"; then
+            echo "a configuration was passed although none was named" >&2
+            exit 1
+          fi
+          # The empty --config keeps sbomb from reading an sbomb.json of its
+          # own from the directory the target runs in.
+          grep -Eq -- '--config=( |$)' "$work/build/CMakeFiles/sbomb-app.dir/build.make"
+          # A static library is archived, not linked, and carries no linker flags.
+          grep -q "a STATIC_LIBRARY carries no linker flags" "$work/configure.txt"
+          # One configure has to leave both, or the SBOM target would need to
+          # re-configure before it could generate anything worth having.
+          test -s "$work/build/compile_commands.json"
+          ls "$work/build/.cmake/api/v1/reply/"index-*.json > /dev/null
+          cmake --build "$work/build"
+          cmake --build "$work/build" --target sbomb
+          test -s "$work/build/sbom/app.cdx.json"
+      - name: A cache variable named after a keyword never reaches the command
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/shadow"
+          mkdir -p "$work/src"
+          echo 'int main(void){return 0;}' > "$work/src/main.c"
+          echo '{}' > "$work/LEAKED.json"
+          cat > "$work/CMakeLists.txt" <<EOF
+          cmake_minimum_required(VERSION 3.27)
+          project(shadow C)
+          list(APPEND CMAKE_MODULE_PATH "$PWD/cmake")
+          include(Sbomb)
+          add_executable(app src/main.c)
+          sbomb_enable(TARGET app)
+          EOF
+          # cmake_parse_arguments clears SBOMB_<KEYWORD> for every keyword the
+          # call omitted, and a cache entry of that name shows through the
+          # cleared one unless the module guards it -- reaching sbomb as though
+          # the call had named it.
+          cmake -S "$work" -B "$work/build" \
+            -DSBOMB_EXECUTABLE="$PWD/dist/0.11.0/sbomb-linux-amd64" \
+            -DSBOMB_CONFIG="$work/LEAKED.json" \
+            -DSBOMB_POLICY=LEAKED \
+            -DSBOMB_MAP=/LEAKED/app.map \
+            -DSBOMB_DEPFILE=/LEAKED/app.d \
+            -DSBOMB_OUTPUT=/LEAKED/app.cdx.json \
+            -DSBOMB_FOSS_OUT=/LEAKED/foss \
+            -DSBOMB_FOSS_FORMAT=markdown > /dev/null
+          if grep -q LEAKED "$work/build/CMakeFiles/sbomb-app.dir/build.make"; then
+            echo "a cache variable reached the command although no call named it" >&2
+            grep -o 'sbomb generate .*' "$work/build/CMakeFiles/sbomb-app.dir/build.make" >&2 || true
+            exit 1
+          fi
+          # The guard must not cost the call its own arguments, nor the
+          # SBOMB_DEFAULT_ variables their purpose.
+          cat > "$work/CMakeLists.txt" <<EOF
+          cmake_minimum_required(VERSION 3.27)
+          project(shadow C)
+          list(APPEND CMAKE_MODULE_PATH "$PWD/cmake")
+          include(Sbomb)
+          add_executable(app src/main.c)
+          sbomb_enable(TARGET app POLICY lenient FOSS_OUT /WANTED/call)
+          EOF
+          rm -rf "$work/build"
+          cmake -S "$work" -B "$work/build" \
+            -DSBOMB_EXECUTABLE="$PWD/dist/0.11.0/sbomb-linux-amd64" \
+            -DSBOMB_DEFAULT_FOSS_FORMAT=markdown > /dev/null
+          rules="$work/build/CMakeFiles/sbomb-app.dir/build.make"
+          grep -q -- '--policy lenient' "$rules"
+          grep -q -- '--foss-out /WANTED/call' "$rules"
+          grep -q -- '--foss-format markdown' "$rules"
+      - name: An invalid argument is refused whatever the target kind
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/argkinds"
+          mkdir -p "$work/src"
+          echo 'int lib(void){return 0;}' > "$work/src/lib.c"
+          # An ALIAS and an INTERFACE library are skipped by sbomb_enable, and
+          # skipping a target must not swallow an argument that is wrong
+          # whatever the target turns out to be.
+          for kind in alias interface; do
+            case "$kind" in
+              alias)     targets='add_library(real STATIC src/lib.c)
+          add_library(ali ALIAS real)'; name=ali ;;
+              interface) targets='add_library(iface INTERFACE)'; name=iface ;;
+            esac
+            cat > "$work/CMakeLists.txt" <<EOF
+          cmake_minimum_required(VERSION 3.27)
+          project(argkinds C)
+          list(APPEND CMAKE_MODULE_PATH "$PWD/cmake")
+          include(Sbomb)
+          $targets
+          sbomb_enable(TARGET $name FOSS_OUT /o FOSS_FORMAT xml)
+          EOF
+            rm -rf "$work/build"
+            if cmake -S "$work" -B "$work/build" > "$work/out.txt" 2>&1; then
+              echo "an invalid FOSS_FORMAT was accepted for an $kind target" >&2
+              exit 1
+            fi
+            grep -q "invalid FOSS_FORMAT" "$work/out.txt"
+          done
+          # The same targets with a valid rendering still configure, so the
+          # check refuses the argument and not the target kind.
+          cat > "$work/CMakeLists.txt" <<EOF
+          cmake_minimum_required(VERSION 3.27)
+          project(argkinds C)
+          list(APPEND CMAKE_MODULE_PATH "$PWD/cmake")
+          include(Sbomb)
+          add_library(iface INTERFACE)
+          sbomb_enable(TARGET iface FOSS_OUT /o FOSS_FORMAT markdown)
+          EOF
+          rm -rf "$work/build"
+          cmake -S "$work" -B "$work/build" > /dev/null
+      - name: Including the module after a target is warned about
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/lateinclude"
+          mkdir -p "$work/src"
+          echo 'int main(void){return 0;}' > "$work/src/main.c"
+          cat > "$work/CMakeLists.txt" <<EOF
+          cmake_minimum_required(VERSION 3.27)
+          project(late LANGUAGES C)
+          add_executable(app src/main.c)
+          list(APPEND CMAKE_MODULE_PATH "$PWD/cmake")
+          include(Sbomb)
+          sbomb_enable(TARGET app POLICY lenient)
+          EOF
+          cmake -S "$work" -B "$work/build" \
+            -DSBOMB_EXECUTABLE="$PWD/dist/0.11.0/sbomb-linux-amd64" 2> "$work/err.txt" || true
+          # Losing the compile database silently is the failure mode this
+          # guards; the build still succeeds, so nothing else would notice.
+          grep -q "include(Sbomb) comes after" "$work/err.txt"
+      - name: A bundle with no version says so instead of guessing
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/unversioned"
+          mkdir -p "$work"
+          cat > "$work/CMakeLists.txt" <<EOF
+          cmake_minimum_required(VERSION 3.19)
+          project(unversioned C)
+          include("$PWD/cmake/SbombFetch.cmake")
+          sbomb_fetch_binary()
+          EOF
+          if cmake -S "$work" -B "$work/build" 2>"$work/err.txt"; then
+            echo "the source-tree bundle fetched something without a version" >&2
+            exit 1
+          fi
+          grep -q "carries no version" "$work/err.txt"
+
+      # A self-signed certificate over HTTPS is a TLS-intercepting proxy in
+      # miniature: the download fails for exactly the reason it would there.
+      # Everything about naming a CA, and about switching the check off, is
+      # decided by whether this server is accepted.
+      - name: TLS verification, and the ways it is steered
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/tls"
+          mkdir -p "$work/rel/v9.9.9"
+          printf 'stand-in binary\n' > "$work/rel/v9.9.9/sbomb-linux-amd64"
+          ( cd "$work/rel/v9.9.9" && sha256sum sbomb-linux-amd64 > SHA256SUMS )
+          bin_sha=$(cut -d' ' -f1 < "$work/rel/v9.9.9/SHA256SUMS")
+
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -keyout "$work/srv.key" -out "$work/srv.pem" \
+            -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost" 2>/dev/null
+
+          # Only the base URL is redirected; the logic under test is the real one.
+          sed 's#https://github.com/${SBOMB_FETCH_REPOSITORY}/releases/download/#https://localhost:8443/#' \
+            cmake/SbombFetch.cmake > "$work/UnderTest.cmake"
+          grep -q 'https://localhost:8443/' "$work/UnderTest.cmake"
+
+          python3 - "$work" <<'PY' &
+          import http.server, ssl, os, sys
+          root = sys.argv[1]
+          os.chdir(os.path.join(root, 'rel'))
+          ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+          ctx.load_cert_chain(os.path.join(root, 'srv.pem'), os.path.join(root, 'srv.key'))
+          httpd = http.server.HTTPServer(('127.0.0.1', 8443), http.server.SimpleHTTPRequestHandler)
+          httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+          httpd.serve_forever()
+          PY
+          srv=$!
+          trap 'kill $srv 2>/dev/null || true' EXIT
+          sleep 3
+
+          cat > "$work/run.cmake" <<EOF
+          set(CMAKE_BINARY_DIR "$work/bt")
+          set(CMAKE_HOST_SYSTEM_NAME "Linux")
+          set(CMAKE_HOST_SYSTEM_PROCESSOR "x86_64")
+          include("$work/UnderTest.cmake")
+          sbomb_fetch_binary()
+          EOF
+
+          run() {
+            rm -rf "$work/bt"; mkdir -p "$work/bt"
+            cmake -DSBOMB_FETCH_VERSION=v9.9.9 "$@" -P "$work/run.cmake" \
+              > "$work/out.txt" 2>&1 && return 0 || return 1
+          }
+
+          # CMake wraps warning and error text, so a phrase can arrive split
+          # across lines. Every assertion is made against the flattened output;
+          # matching the raw file passes and fails for the wrong reasons.
+          says() {
+            tr '\n' ' ' < "$work/out.txt" | tr -s ' ' | grep -q "$1"
+          }
+
+          echo "1) nothing set: the peer is verified, so this must fail"
+          if run; then echo "an unverified peer was accepted by default" >&2; exit 1; fi
+          says "SSL peer certificate"
+
+          echo "2) the certificate named: accepted"
+          run -DSBOMB_FETCH_TLS_CAINFO="$work/srv.pem"
+          says "checksum verified"
+
+          echo "3) SBOMB_FETCH_TLS_VERIFY=OFF: accepted, and warned about"
+          run -DSBOMB_FETCH_TLS_VERIFY=OFF
+          says "TLS peer verification is off"
+          says "Pin SBOMB_FETCH_SHA256"
+
+          echo "4) off, but pinned: no warning, the pin is what holds"
+          run -DSBOMB_FETCH_TLS_VERIFY=OFF -DSBOMB_FETCH_SHA256="$bin_sha"
+          says "the pinned digest is what the download is held to"
+          if says "CMake Warning"; then
+            echo "a pinned download still warned" >&2; exit 1
+          fi
+
+          echo "5) ours beats CMake's: ON wins over CMAKE_TLS_VERIFY=OFF"
+          if run -DSBOMB_FETCH_TLS_VERIFY=ON -DCMAKE_TLS_VERIFY=OFF; then
+            echo "SBOMB_FETCH_TLS_VERIFY=ON did not win" >&2; exit 1
+          fi
+          says "SSL peer certificate"
+
+          echo "6) an empty CMAKE_TLS_VERIFY is not a bool value"
+          if run -DCMAKE_TLS_VERIFY=; then
+            echo "an empty value disabled verification" >&2; exit 1
+          fi
+          says "SSL peer certificate"
+
+          echo "7) a value that is neither: refused as such"
+          if run -DSBOMB_FETCH_TLS_VERIFY=banana; then
+            echo "a non-boolean was accepted" >&2; exit 1
+          fi
+          says "is not a boolean"
+
+          # The cache path. Everything above verifies what arrives; these check
+          # what is already there, which used to be nobody's job after the
+          # first configure.
+          ca="-DSBOMB_FETCH_TLS_CAINFO=$work/srv.pem"
+          cached="$work/bt/_sbomb/v9.9.9/sbomb-linux-amd64"
+
+          echo "8) a second configure re-hashes the cached binary"
+          run $ca
+          cmake -DSBOMB_FETCH_VERSION=v9.9.9 $ca -P "$work/run.cmake" \
+            > "$work/out.txt" 2>&1
+          says "still matches its digest"
+
+          echo "9) a tampered cached binary is discarded and fetched again"
+          echo tampered > "$cached"
+          cmake -DSBOMB_FETCH_VERSION=v9.9.9 $ca -P "$work/run.cmake" \
+            > "$work/out.txt" 2>&1
+          says "discarding the cached sbomb-linux-amd64"
+          says "checksum verified"
+          grep -q "stand-in binary" "$cached"
+
+          echo "10) same, with a pin and no SHA256SUMS to lean on"
+          run $ca -DSBOMB_FETCH_SHA256="$bin_sha"
+          echo tampered > "$cached"
+          cmake -DSBOMB_FETCH_VERSION=v9.9.9 $ca -DSBOMB_FETCH_SHA256="$bin_sha" \
+            -P "$work/run.cmake" > "$work/out.txt" 2>&1
+          says "discarding the cached sbomb-linux-amd64"
+          grep -q "stand-in binary" "$cached"
+
+          echo "11) nothing to check against: not trusted either"
+          run $ca
+          rm -f "$work/bt/_sbomb/v9.9.9/SHA256SUMS"
+          cmake -DSBOMB_FETCH_VERSION=v9.9.9 $ca -P "$work/run.cmake" \
+            > "$work/out.txt" 2>&1
+          says "there is nothing left to check it against"

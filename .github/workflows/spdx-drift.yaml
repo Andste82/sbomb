@@ -1,4 +1,4 @@
-name: spdx-drift
+name: SPDX license list
 
 # The SPDX license list changes upstream, on its own schedule. A pull request
 # is checked only when it touches the table or its generator.
@@ -24,6 +24,7 @@ concurrency:
 
 jobs:
   license-list:
+    name: Up to date
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

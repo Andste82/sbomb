@@ -1,4 +1,4 @@
-name: govulncheck
+name: Vulnerabilities
 
 # Weekly as well as on every change: a vulnerability is published without a
 # commit here, and a quiet repository would otherwise never hear of it.
@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   govulncheck:
+    name: Scan
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

@@ -1,4 +1,4 @@
-name: Smoke Test
+name: Try a release
 
 # What a user does: take the published release, point it at a build directory,
 # and expect the right answer. Nothing here builds sbomb -- if it did, it would
@@ -29,13 +29,16 @@ permissions:
 
 jobs:
   run:
+    name: Run on ${{ matrix.name }}
     strategy:
       matrix:
         include:
           - runner: ubuntu-latest
             target: linux
+            name: Linux
           - runner: windows-latest
             target: windows
+            name: Windows
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
@@ -112,6 +115,7 @@ jobs:
           path: smoke-${{ matrix.target }}.txt
 
   compare:
+    name: Same on both platforms
     needs: run
     runs-on: ubuntu-latest
     timeout-minutes: 5
