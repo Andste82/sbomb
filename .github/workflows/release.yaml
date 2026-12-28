@@ -24,8 +24,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A release cannot be taken back, so nothing is published before every check
+  # is green for the commit the tag names.
+  checks:
+    name: CI
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yaml
+    with:
+      ref: ${{ inputs.tag }}
+
   publish:
     name: Publish
+    needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -47,8 +58,8 @@ jobs:
           VERSION: ${{ inputs.tag || github.ref_name }}
         run: echo "tag=$VERSION" >> "$GITHUB_OUTPUT"
 
-      # CI runs on the tag push already; these are the two properties that
-      # are specific to a release and would otherwise be claimed rather than
+      # CI has passed by now; these are the two properties that are specific
+      # to a release and would otherwise be claimed rather than
       # checked.
       - name: Reproducible
         run: scripts/release.sh --check-reproducible
