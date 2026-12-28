@@ -49,7 +49,8 @@ dependency for any of those requires a recorded deviation.
   standard library of the toolchain that linked it. An older local Go, the
   devcontainer's included, downloads that toolchain on first use.
 - **Renovate** (`renovate.json`) proposes updates for the Go modules, the
-  toolchain, the GitHub Actions, the Python validators and govulncheck itself.
+  toolchain, the GitHub Actions, the Python validators, govulncheck and
+  actionlint.
   It leaves `testdata/`, `tools/fixtures/` and `.devcontainer/` alone: the
   fixture corpus is generated from the projects and with the versions pinned
   there, so those move only together with a regenerated corpus.

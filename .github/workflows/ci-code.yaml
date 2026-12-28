@@ -44,6 +44,7 @@ jobs:
       - name: Formatted
         run: |
           # Only our own packages; vendor/ is third-party source.
+          # shellcheck disable=SC2046 # one argument per directory is the point
           unformatted=$(gofmt -l $(go list -f '{{.Dir}}' ./...))
           if [ -n "$unformatted" ]; then
             echo "these files are not gofmt-clean:" >&2
@@ -70,6 +71,47 @@ jobs:
           go-version-file: go.mod
       - name: Tests pass
         run: go test ./...
+
+  # The test suite on macOS, for which two of the five binaries are released.
+  # Not on pull requests: GitHub has few Macs, and a queue for one would hold
+  # up every pull request. main and every release run it.
+  macos-tests:
+    name: Tests on macOS
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Tests pass
+        run: go test ./...
+
+  # A mistake in release.yaml would otherwise show up in the middle of a
+  # release, the only time that file runs.
+  workflows:
+    name: Workflows are valid
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Kept current by the custom manager in renovate.json.
+      ACTIONLINT_VERSION: v1.7.12
+      # What shellcheck calls a warning or worse; its hints are matters of style.
+      SHELLCHECK_OPTS: --severity=warning
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install actionlint
+        run: go install "github.com/rhysd/actionlint/cmd/actionlint@$ACTIONLINT_VERSION"
+      - name: No mistake in any workflow
+        run: actionlint
 
   # Release binaries are built with CGO_ENABLED=0 (specification section 37.1),
   # which is also the devcontainer default -- but the race detector needs cgo,
