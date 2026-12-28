@@ -85,41 +85,69 @@ otherwise yields two different documents by design (section 7.3).
 A job never repeats the name of its workflow, and says what it checks rather
 than which command it runs.
 
-Every workflow follows the same rules. `ci` and `determinism` run for every
+Every workflow follows the same rules. CI runs for every
 pull request, for `main` once it has moved and for every release tag, not for
 every push to every branch, which used to start the same jobs twice for a pull
 request. A newer push to a pull request cancels the run it supersedes; every
-other run of theirs has a group of its own, so each commit on `main` gets its
+other run has a group of its own, so each commit on `main` gets its
 verdict. A release that has started is never cancelled. Every job states a time
 limit, a few times what it takes, so that a hang fails the job instead of
 holding a runner for hours. Each action is pinned to one major version, the
 same in every workflow.
 
-| Workflow | Runs on | Job | Checks and purpose |
-|---|---|---|---|
-| `ci` | `main`, pull request | `gate` | Builds with and without network, vets, tests and formats; proves ordinary source changes remain buildable and clean. |
-| | | `race` | Runs with cgo and the race detector; checks concurrent evidence collection for data races. |
-| | | `windows-tests` | Runs the whole test suite on a Windows host; sbomb reads evidence written on one platform while it runs on another, and a path rule that holds on Linux can fail there. A test that cannot mean anything on Windows skips and says why. |
-| | | `corpus` | Checks complete, portable fixtures and verifies tests leave them unchanged; protects committed golden inputs. |
-| | | `foss-outputs` | Compares the fixture's four attribution outputs against their goldens and runs the action's attribution command; the notices format has no schema, so nothing else would notice a drift. |
-| | | `msvc-corpus` | Regenerates MSVC/Ninja fixtures on Windows and parses them; proves native evidence coverage still works. |
-| | | `performance-budget` | Measures the 10,000-translation-unit case against its time and memory limits; catches scalability regressions. The same case is measured as SPDX 3.0.1 and as SPDX 2.3 too, and blocks as well. |
-| | | `documentation` | Checks generated catalogues and loads documented configs; prevents docs from describing unsupported behavior. |
-| | | `spdx-conformance` | Holds every SPDX golden document to the SPDX project's own validators: for 3.0.1 an independent JSON schema validator and the SHACL model, for 2.3 the same JSON schema validator against the 2.3 schema and the SPDX reference implementation (`pyspdxtools`), with every Python package pinned, the validation engines they depend on included (`scripts/spdx-conformance-requirements.txt`); known-bad probes must fail, each with one defect a named validator must refuse, so that no validator could pass by accepting everything. sbomb checks its documents itself, but those rules are a paraphrase of the model, and this catches a paraphrase wrong in the same way as the writer. |
-| | | `end-to-end` | Runs the real CMake integration with a toolchain; catches wiring errors package tests cannot exercise. |
-| | | `install-script` | Runs `install.sh` against the real published release on Linux and macOS, the way a new user does. |
-| | | `install-script-windows` | The same for `install.ps1` on Windows. |
-| | | `cmake-fetchcontent` | Pulls the CMake bundle built from this tree through FetchContent and lets it fetch the published binary; checks that path before a release carries it. |
-| `determinism` | `main`, pull request | `hash` | Repeats the same build on Linux and Windows targets, as CycloneDX 1.6 and 1.7 and as SPDX 2.3 and 3.0.1 with a pinned `SOURCE_DATE_EPOCH`, and a Windows-flavor unity build six times in each of CycloneDX 1.6, SPDX 2.3 and SPDX 3.0.1; detects timestamps or ordering that change output. Keeps the documents it hashed, so a disagreement can be diffed. |
-| | | `compare` | Compares hashes across platforms; proves equivalent evidence produces equivalent SBOM bytes. |
-| `govulncheck` | `main`, pull request, weekly | `govulncheck` | Looks for known vulnerabilities the code reaches, the Go standard library included, once per released operating system; weekly too, because they are published without a commit here. |
-| `spdx-drift` | weekly; pull request, when it touches the license table | `license-list` | Runs `spdxgen --check` against the latest SPDX license list release; the weekly run opens an issue when the embedded table is behind, or updates the open one, so known licenses do not become `NOASSERTION` unnoticed. |
-| `pages` | `main`, when the install scripts or `docs/site` change | `publish` | Checks both install scripts parse, then publishes them with the configuration schema to GitHub Pages; keeps the install URL stable and the served copy equal to the tree. |
-| `release` | `v*` tag | `publish` | Rebuilds five targets, validates versions, checksums and self-SBOMs, then publishes; protects the release artifact set. |
-| `smoke-test` | called by `release` | `run` | Downloads and runs the published binaries on Linux and Windows; catches packaging or upload errors source CI cannot see. |
-| | | `compare` | Compares the published platform SBOMs; confirms the release behaves consistently outside the build runner. |
+`ci.yaml` only says when CI runs. What it checks is in three files, one per
+question, so a check in a pull request reads *CI / SBOM / Valid SPDX*. A new
+job goes into the file whose question it answers.
 
-`release` calls `smoke-test` once the release exists rather than letting a tag
+### CI / Code
+
+`ci-code.yaml`: does sbomb build, pass its tests and stay fast?
+
+| Job | Checks and purpose |
+|---|---|
+| Build and test | Builds with and without network, vets, tests and formats; proves ordinary source changes remain buildable and clean. |
+| Tests on Windows | Runs the whole test suite on a Windows host; sbomb reads evidence written on one platform while it runs on another, and a path rule that holds on Linux can fail there. A test that cannot mean anything on Windows skips and says why. |
+| Race conditions | Runs with cgo and the race detector; checks concurrent evidence collection for data races. |
+| Speed and memory | Measures the 10,000-translation-unit case against its time and memory limits; catches scalability regressions. The same case is measured as SPDX 3.0.1 and as SPDX 2.3 too, and blocks as well. |
+| Docs match the code | Checks generated catalogues and loads documented configs; prevents docs from describing unsupported behavior. |
+
+### CI / SBOM
+
+`ci-sbom.yaml`: is what sbomb writes correct, valid and the same everywhere?
+
+| Job | Checks and purpose |
+|---|---|
+| Test data is intact | Checks complete, portable fixtures and verifies tests leave them unchanged; protects committed golden inputs. |
+| Test data from MSVC | Regenerates MSVC/Ninja fixtures on Windows and parses them; proves native evidence coverage still works. |
+| Real CMake build | Runs the real CMake integration with a toolchain; catches wiring errors package tests cannot exercise. |
+| License notices | Compares the fixture's four attribution outputs against their goldens and runs the action's attribution command; the notices format has no schema, so nothing else would notice a drift. |
+| Valid SPDX | Holds every SPDX golden document to the SPDX project's own validators: for 3.0.1 an independent JSON schema validator and the SHACL model, for 2.3 the same JSON schema validator against the 2.3 schema and the SPDX reference implementation (`pyspdxtools`), with every Python package pinned, the validation engines they depend on included (`scripts/spdx-conformance-requirements.txt`); known-bad probes must fail, each with one defect a named validator must refuse, so that no validator could pass by accepting everything. sbomb checks its documents itself, but those rules are a paraphrase of the model, and this catches a paraphrase wrong in the same way as the writer. |
+| Repeatable on Linux, Linux ARM, Windows | Repeats the same build on Linux and Windows targets, as CycloneDX 1.6 and 1.7 and as SPDX 2.3 and 3.0.1 with a pinned `SOURCE_DATE_EPOCH`, and a Windows-flavor unity build six times in each of CycloneDX 1.6, SPDX 2.3 and SPDX 3.0.1; detects timestamps or ordering that change output. Keeps the documents it hashed, so a disagreement can be diffed. |
+| Same on every platform | Compares hashes across platforms; proves equivalent evidence produces equivalent SBOM bytes. |
+
+### CI / Installation
+
+`ci-install.yaml`: does every documented way to get sbomb work?
+
+| Job | Checks and purpose |
+|---|---|
+| Install script on Linux, macOS | Runs `install.sh` against the real published release on Linux and macOS, the way a new user does. |
+| Install script on Windows | The same for `install.ps1` on Windows. |
+| Download through CMake | Pulls the CMake bundle built from this tree through FetchContent and lets it fetch the published binary; checks that path before a release carries it. |
+
+### The other workflows
+
+| Workflow | File | Runs on | Job | Checks and purpose |
+|---|---|---|---|---|
+| Vulnerabilities | `govulncheck.yaml` | `main`, pull request, weekly | Scan | Looks for known vulnerabilities the code reaches, the Go standard library included, once per released operating system; weekly too, because they are published without a commit here. |
+| SPDX license list | `spdx-drift.yaml` | weekly; pull request, when it touches the license table | Up to date | Runs `spdxgen --check` against the latest SPDX license list release; the weekly run opens an issue when the embedded table is behind, or updates the open one, so known licenses do not become `NOASSERTION` unnoticed. |
+| Website | `pages.yaml` | `main`, when the install scripts or `docs/site` change | Publish | Checks both install scripts parse, then publishes them with the configuration schema to GitHub Pages; keeps the install URL stable and the served copy equal to the tree. |
+| Release | `release.yaml` | `v*` tag | Publish | Rebuilds five targets, validates versions, checksums and self-SBOMs, then publishes; protects the release artifact set. |
+| | | | Try it out | Calls the workflow below with the new release. |
+| Try a release | `smoke-test.yaml` | called by Release | Run on Linux, Windows | Downloads and runs the published binaries on Linux and Windows; catches packaging or upload errors source CI cannot see. |
+| | | | Same on both platforms | Compares the published platform SBOMs; confirms the release behaves consistently outside the build runner. |
+
+Release calls Try a release once the release exists rather than letting a tag
 or a `release: published` event start it. A tag push raced the workflow that
 creates the release the smoke test downloads; `release: published` never fired
 at all, because GitHub does not start workflows from events created with the
@@ -127,9 +155,9 @@ default `GITHUB_TOKEN`.
 
 Cutting a release is written down in `.claude/skills/release`.
 
-`release` is the only workflow that can write to the repository's contents; `pages` can
-deploy the site and nothing else, `spdx-drift` can write issues, and the others
-are read-only. `spdx-drift` is not part of `ci`, because the SPDX list changes
+Release is the only workflow that can write to the repository's contents; Website can
+deploy the site and nothing else, SPDX license list can write issues, and the others
+are read-only. SPDX license list is not part of CI, because the SPDX list changes
 upstream and says nothing about the pull request at hand.
 
 A release carries five executables -- linux/amd64, linux/arm64, windows/amd64,

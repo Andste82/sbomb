@@ -213,7 +213,7 @@ already answers everything else per component.
 ## R12 — Deterministic and diffable
 
 **exists, with one new hazard.** Determinism is checked across
-linux/amd64, linux/arm64 and windows/amd64 (`.github/workflows/determinism.yaml`).
+linux/amd64, linux/arm64 and windows/amd64 (`.github/workflows/ci-sbom.yaml`).
 Retained bytes are copied, not parsed, so the hazard is not sbomb but git:
 `.gitattributes` marks `testdata/fixtures/**` and `testdata/golden/**` as
 `-text`, and **`tools/fixtures/projects/**` is not marked**. A fixture licence

@@ -6,7 +6,7 @@ the code found that the milestone as written overstated what is missing.
 **[Amended.]** This read "parked by decision. Do not implement until explicitly
 unparked", on three grounds: there is no Windows CI runner, PDB parsing is out
 of scope, and the embedded targets that motivate this tool do not use MSVC. The
-first is no longer true -- `.github/workflows/determinism.yaml` already runs on
+first is no longer true -- `.github/workflows/ci-sbom.yaml` already runs on
 `windows-latest`, which is the same amendment milestone 14 took in phase 8d. The
 second is true and stays true, and the survey below shows it does not have to
 block MSVC: on a single-config generator, headers come from `/showIncludes`

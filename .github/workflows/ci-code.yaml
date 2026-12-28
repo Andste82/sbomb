@@ -1,0 +1,144 @@
+name: Code
+
+# Does sbomb build, pass its tests and stay fast, and do the docs describe it?
+# Called by ci.yaml, which says when it runs.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  # The universal gate from docs/dev/README.md. Every milestone must
+  # leave the repository in a state where all four of these succeed.
+  gate:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Builds without network
+        run: go build -mod=vendor ./...
+      - name: Builds
+        run: go build ./...
+      - name: Vets clean
+        run: go vet ./...
+      - name: Tests pass
+        run: go test ./...
+      - name: Formatted
+        run: |
+          # Only our own packages; vendor/ is third-party source.
+          unformatted=$(gofmt -l $(go list -f '{{.Dir}}' ./...))
+          if [ -n "$unformatted" ]; then
+            echo "these files are not gofmt-clean:" >&2
+            echo "$unformatted" >&2
+            exit 1
+          fi
+
+  # The test suite on a Windows host (issue #62). sbomb reads evidence written
+  # on one platform while it runs on another, and a path rule that holds on
+  # Linux can fail there: IsAbsolute took a POSIX absolute path for a relative
+  # one on Windows, and a unit test asserting the opposite had always existed
+  # -- it had just never run on Windows. A test that cannot mean anything on
+  # Windows skips with its reason rather than being left out of this job.
+  windows-tests:
+    name: Tests on Windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Tests pass
+        run: go test ./...
+
+  # Release binaries are built with CGO_ENABLED=0 (specification section 37.1),
+  # which is also the devcontainer default -- but the race detector needs cgo,
+  # so this job overrides it rather than dropping the requirement.
+  race:
+    name: Race conditions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: No data races
+        run: go test -race ./...
+
+  # Section 31 states a budget; this measures it. The 10 000 unit row runs on
+  # every push because it costs seconds. The 50 000 unit row needs a 200 MB map
+  # and a minute of wall time, so it is run on demand:
+  #   go test -tags perf ./test/perf/ -timeout 15m
+  performance-budget:
+    name: Speed and memory
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: 10 000 translation units within budget
+        run: go test -tags perf ./test/perf/ -timeout 10m -units 10000 -map-bytes 41943040
+      - name: 10 000 translation units within budget, as SPDX
+        # The budget of section 31 holds for every output format, and SPDX
+        # costs more than CycloneDX: its document is several times larger and
+        # checked in two tiers on top of the schema. Blocking like the row
+        # above.
+        # Its own limit, so that a slow run fails this step rather than the job.
+        timeout-minutes: 5
+        run: go test -tags perf ./test/perf/ -timeout 4m -units 10000 -map-bytes 41943040 -format spdx-json
+      - name: 10 000 translation units within budget, as SPDX 2.3
+        # SPDX 2.3 asks for a SHA-1 of every file, computed in the same read
+        # as the SHA-256; the same budget holds. Blocking like the rows above.
+        timeout-minutes: 5
+        run: go test -tags perf ./test/perf/ -timeout 4m -units 10000 -map-bytes 41943040 -format spdx-json -spec-version 2.3
+
+  # The findings catalogue is generated from appendix A and annotated with what
+  # the code emits; the documented configurations are run through the loader.
+  # Both keep a document from describing something other than the tool.
+  # Unlike the SPDX list this depends on nothing external, so drift is a fault
+  # and blocks the pull request.
+  documentation:
+    name: Docs match the code
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Findings match the code and the specification
+        run: go run ./tools/findingsdoc --check
+      - name: Properties match the code and the specification
+        run: go run ./tools/propertydoc --check
+      - name: Documented configurations load
+        run: go run ./tools/docexamples
+
+      # A version written into the documentation is a version that is wrong one
+      # release later, and it was: the FetchContent example pointed at a
+      # release that never carried the asset it named. The documentation says
+      # <sbomb-version> instead, and this is what keeps it that way. The
+      # changelog is the exception -- there a version is the subject.
+      - name: The documentation pins no version
+        run: |
+          set -euo pipefail
+          files=$(git ls-files \
+            'README.md' 'docs/*.md' 'docs/**/*.md' 'docs/site/*.html' \
+            'install.sh' 'install.ps1' 'cmake/*.cmake' 'cmake/CMakeLists.txt' \
+            | grep -v 'docs/CHANGELOG.md' | grep -v '^docs/dev/')
+          # A release tag, not any three numbers: x.y.z preceded by v or by the
+          # start of a word, so "CMake 3.24" and "CycloneDX 1.6" are untouched.
+          if grep -nE 'v[0-9]+\.[0-9]+\.[0-9]+' $files; then
+            echo "::error::a release version is written out above; use <sbomb-version>" >&2
+            exit 1
+          fi
+          echo "no release version is written into the documentation"

@@ -50,7 +50,7 @@ waste that grows with every toolchain added. `--check` learns to require
 the licence texts.
 
 *`.gitattributes`* — `tools/fixtures/projects/** -text`. The retained bytes are
-compared across three platforms in `determinism.yaml`; a CRLF conversion on a
+compared across three platforms in `ci-sbom.yaml`; a CRLF conversion on a
 Windows checkout would look like a tool defect.
 
 *`--inventory-dump`* — the flag §32.1 and §40 specify and the CLI does not

@@ -78,7 +78,7 @@ there is a fixture to try it on.
 
 ## Q6 — How does a Windows fixture reach the repository?
 
-Every fixture in the corpus is committed, and `ci.yaml` says regenerating it
+Every fixture in the corpus is committed, and `ci-sbom.yaml` says regenerating it
 "needs the pinned toolchains of the devcontainer and is therefore a developer
 task". A developer with a devcontainer has GCC, Clang and mingw; nobody has
 `cl.exe` there, and CI does not commit.

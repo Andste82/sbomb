@@ -57,7 +57,7 @@ Where it starts, because a corpus toolchain is declared in more than one place:
 | `tools/fixtures/regen.sh` | the `TOOLCHAINS` array, `PROJECT_TOOLCHAINS` for pairs that make no sense, and `--check` |
 | `tools/fixtures/fixgen.go` | `Toolchains()`, `SentinelSourceRoot`, `SentinelBuildRoot`, `NormalizeText`, `hostPathFragments` (which already rejects `C:\Users`) |
 | `tools/fixtures/toolchains/*.cmake` | one toolchain file per cross build; a native `cl.exe` build needs none |
-| `.github/workflows/ci.yaml`, job `corpus` | runs `--check` and the corpus tests on every push |
+| `.github/workflows/ci-sbom.yaml`, job `corpus` | runs `--check` and the corpus tests on every push |
 
 The two lists disagree today and it is not the Windows work that has to fix it:
 `regen.sh` names thirteen projects, `fixgen.go` names five, so `AllPairs()`

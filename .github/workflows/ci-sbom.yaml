@@ -1,0 +1,374 @@
+name: SBOM
+
+# Is what sbomb writes correct, valid and the same everywhere, and is the test
+# data behind that intact?
+# Called by ci.yaml, which says when it runs.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  # The fixture corpus is a committed golden artifact. CI verifies that it is
+  # complete and free of host paths; regenerating it needs the pinned
+  # toolchains of the devcontainer and is therefore a developer task.
+  corpus:
+    name: Test data is intact
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Complete
+        run: tools/fixtures/regen.sh --check
+      - name: Free of host paths
+        run: go test ./tools/fixtures/...
+      - name: Unchanged by the test suite
+        run: |
+          go test ./... > /dev/null
+          if ! git diff --quiet -- testdata/fixtures; then
+            echo "the test suite modified the fixture corpus:" >&2
+            git diff --stat -- testdata/fixtures >&2
+            exit 1
+          fi
+          untracked=$(git ls-files --others --exclude-standard -- testdata/fixtures)
+          if [ -n "$untracked" ]; then
+            echo "the test suite left files in the fixture corpus:" >&2
+            echo "$untracked" >&2
+            exit 1
+          fi
+
+  # MSVC fixtures are generated on Windows because the compiler and linker
+  # evidence cannot be produced by the Linux corpus job. The runner validates
+  # that the native corpus can still be regenerated and parsed. Exact bytes
+  # are not compared: windows-latest updates CMake and MSVC independently.
+  msvc-corpus:
+    name: Test data from MSVC
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Regenerate MSVC fixtures
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $install = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $install) { throw 'MSVC C++ tools were not found' }
+          $drive = $env:GITHUB_WORKSPACE.Substring(0, 1).ToLowerInvariant()
+          $directory = $env:GITHUB_WORKSPACE.Substring(2) -replace '\\', '/'
+          $bashWorkspace = "/$drive$directory"
+          $command = 'call "' + $install.Trim() + '\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 & bash -lc "cd ' + $bashWorkspace + '; tools/fixtures/regen.sh --only msvc-ninja && tools/fixtures/regen.sh --only msvc-nmake"'
+          cmd.exe /d /s /c $command
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Regenerated MSVC fixtures are complete and portable
+        shell: pwsh
+        run: |
+          go test ./tools/fixtures/...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  # The end-to-end CMake integration is behind a build tag because it needs a
+  # real cmake on PATH.
+  end-to-end:
+    name: Real CMake build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Against a real toolchain
+        run: go test -tags e2e ./test/...
+
+  # The four FOSS attribution outputs of section 32.6 are a house format with
+  # no schema, so nothing but a golden keeps them from drifting. This is the
+  # one job that will notice a changed notices layout, and it also runs the
+  # command the composite action runs, because "the attribution step exits 0
+  # and leaves four files" is the property a release pipeline depends on.
+  foss-outputs:
+    name: License notices
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: The four attribution outputs are unchanged
+        run: |
+          set -euo pipefail
+          go test ./cmd/sbomb -run 'TestFOSS|TestBothEntryPoints|TestOutOverwrites' -count 1
+          # -update writes the goldens rather than comparing them. No test run
+          # in CI passes it, so a diff here means one of them writes into
+          # testdata/golden by another route.
+          if ! git diff --quiet -- testdata/golden/foss; then
+            echo "the FOSS goldens were rewritten by the test run:" >&2
+            git diff --stat -- testdata/golden/foss >&2
+            exit 1
+          fi
+      - name: The attribution step of the action produces four files and gates nothing
+        run: |
+          set -euo pipefail
+          # --source-dir is what the action's `source-dir` input emits. It is
+          # given here because the corpus records the sentinel source root and
+          # the sources live elsewhere in the repository; a build whose tree is
+          # where it was built needs neither. Without it this fixture resolves
+          # no licence at all and the four files below are still written, which
+          # is why their presence is checked *and* their content is.
+          cp -r testdata/fixtures/gcc-ninja/p14-foss/build "$RUNNER_TEMP/p14-build"
+          # The strict profile is the interesting one: its gates would fail
+          # this fixture in `generate`, and `foss` evaluates none of them.
+          go run ./cmd/sbomb foss \
+            --build-dir "$RUNNER_TEMP/p14-build" \
+            --source-dir testdata/fixtures/p14-foss-src \
+            --policy strict --out "$RUNNER_TEMP/p14-foss" --reproducible
+          for name in THIRD-PARTY-NOTICES.txt foss-review.txt foss-review.json source-obligations.txt; do
+            test -s "$RUNNER_TEMP/p14-foss/$name" || { echo "missing $name" >&2; exit 1; }
+          done
+          # Four files are written whether or not anything was resolved, so
+          # their presence is not the assertion. A notices document that
+          # reached the licence texts is: without --source-dir this is 767
+          # bytes of "attribution incomplete" and the step would still pass.
+          if ! grep -q "Permission is hereby granted" "$RUNNER_TEMP/p14-foss/THIRD-PARTY-NOTICES.txt"; then
+            echo "the notices document carries no licence text" >&2
+            exit 1
+          fi
+          # Nothing resembling corresponding source: section 32.6's structural
+          # guarantee, checked on what the action would upload.
+          found=$(find "$RUNNER_TEMP/p14-foss" -type f \
+            \( -name '*.c' -o -name '*.h' -o -name '*.patch' -o -name '*.tar*' -o -name '*.zip' \) -print)
+          if [ -n "$found" ]; then
+            echo "the attribution outputs contain source material:" >&2
+            echo "$found" >&2
+            exit 1
+          fi
+
+  # sbomb checks every SPDX document it writes itself, against the embedded
+  # JSON schema and two tiers of Go rules (deviation D51). Those rules are a
+  # paraphrase of the SPDX model, and a paraphrase can be wrong in the same way
+  # as the writer it checks. This job holds the goldens to the SPDX project's
+  # own validators instead: the JSON schema through an independent validator,
+  # and the SHACL model, which sbomb does not run, for 3.0.1; the 2.3 schema
+  # and the SPDX reference implementation (pyspdxtools) for 2.3. Every Python package is
+  # pinned -- the validators and the engines they depend on -- so that a new
+  # release of any of them cannot turn a green build red; bump them on
+  # purpose. PyPI is the job's one network dependency: the model and the
+  # context are committed. Blocking, because a golden that fails here is a document sbomb
+  # ships to users.
+  spdx-conformance:
+    name: Valid SPDX
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - name: Install the pinned validators
+        # Every package is pinned, the engines among the transitive
+        # dependencies included, so that no release upstream can change a
+        # verdict on the goldens (scripts/spdx-conformance-requirements.txt).
+        # --no-deps installs a set that does not fit together without a word,
+        # so pip check has to say it: a bot bumps these pins one by one.
+        run: |
+          python3 -m pip install --no-deps -r scripts/spdx-conformance-requirements.txt
+          python3 -m pip check
+      - name: The goldens are what the tool writes
+        run: go test ./cmd/sbomb -run 'TestSpdx|TestTheSyntheticDocumentGolden|TestTheSpdxDocumentLosesNothing' -count 1
+      - name: The goldens pass the SPDX JSON schema
+        run: check-jsonschema --schemafile internal/spdx/spdx3/schema/spdx-json-schema-3.0.1.json testdata/golden/*.spdx.json
+      - name: The schema check can fail
+        # A schema validator that accepts everything -- a wrong schema path
+        # it reads as empty, a broken pin, a no-op -- passes the goldens too.
+        # The probe is a golden with one schema defect, a scalar
+        # software_sbomType, which must be refused for that reason: the exit
+        # status alone does not tell a refusal from a schema or a probe that
+        # failed to load, so the defect must be named in the output.
+        run: |
+          set +e -u
+          output=$(check-jsonschema --schemafile internal/spdx/spdx3/schema/spdx-json-schema-3.0.1.json \
+            testdata/spdx/known-bad-schema/scalar-sbom-type.json 2>&1)
+          result=$?
+          if [ "$result" -ne 1 ] || ! printf '%s\n' "$output" | grep -q "Schema validation errors were encountered" \
+            || ! printf '%s\n' "$output" | grep -q "software_sbomType: 'build' is not of type 'array'"; then
+            printf '%s\n' "$output" >&2
+            echo "::error::the schema check did not refuse the scalar software_sbomType of the known-bad probe" >&2
+            exit 1
+          fi
+          echo "refused, as it must be: testdata/spdx/known-bad-schema/scalar-sbom-type.json"
+      - name: The goldens pass the SPDX SHACL model
+        # The model and the context are committed copies, so that the job
+        # does not depend on spdx.org answering.
+        run: >-
+          python3 -I scripts/spdx-shacl.py testdata/spdx/spdx-model-3.0.1.ttl
+          testdata/spdx/spdx-context-3.0.1.jsonld testdata/golden/*.spdx.json
+      - name: The SHACL check can fail
+        # A validator that passes everything passes the goldens too. Each probe
+        # is a golden with one defect -- the extension profile claimed, a
+        # relationship from an element the document does not define -- and
+        # each must be refused, or the step above proved nothing.
+        run: |
+          # Not -e: a refusal is the expected outcome of each probe.
+          set +e -u
+          status=0
+          for probe in testdata/spdx/known-bad/*.json; do
+            # Exit 1 is "does not conform"; 0 accepted the defect, and 2 never
+            # got as far as judging it.
+            python3 -I scripts/spdx-shacl.py testdata/spdx/spdx-model-3.0.1.ttl \
+              testdata/spdx/spdx-context-3.0.1.jsonld "$probe" > /dev/null
+            result=$?
+            if [ "$result" -ne 1 ]; then
+              echo "::error::the SHACL check gave $result, not 1, for the known-bad probe $probe" >&2
+              status=1
+            else
+              echo "refused, as it must be: $probe"
+            fi
+          done
+          exit "$status"
+      - name: The SPDX 2.3 goldens pass the SPDX 2.3 JSON schema
+        # The schema released with SPDX 2.3, the one sbomb embeds (section
+        # 28.11.11). The 2.3 goldens live in a directory of their own, so the
+        # 3.0.1 steps above never read them.
+        run: check-jsonschema --schemafile internal/spdx/spdx23/schema/spdx-schema-2.3.json testdata/golden/spdx-2.3/*.spdx.json
+      - name: The SPDX 2.3 schema check can fail
+        # The probe is a document with one schema defect, a File without
+        # checksums, which must be refused for that reason.
+        run: |
+          set +e -u
+          output=$(check-jsonschema --schemafile internal/spdx/spdx23/schema/spdx-schema-2.3.json \
+            testdata/spdx/known-bad-schema-2.3/file-without-checksums.json 2>&1)
+          result=$?
+          if [ "$result" -ne 1 ] || ! printf '%s\n' "$output" | grep -q "Schema validation errors were encountered" \
+            || ! printf '%s\n' "$output" | grep -q "'checksums' is a required property"; then
+            printf '%s\n' "$output" >&2
+            echo "::error::the SPDX 2.3 schema check did not refuse the File without checksums" >&2
+            exit 1
+          fi
+          echo "refused, as it must be: testdata/spdx/known-bad-schema-2.3/file-without-checksums.json"
+      - name: The SPDX 2.3 goldens pass the SPDX reference implementation
+        # pyspdxtools (the spdx-tools package) parses each document into the
+        # SPDX 2.3 model and validates it against the specification text:
+        # the SHA-1 of every file, every LicenseRef defined, every
+        # relationship end an element -- rules the schema does not state.
+        run: |
+          set +e -u
+          status=0
+          for golden in testdata/golden/spdx-2.3/*.spdx.json; do
+            if pyspdxtools -i "$golden"; then
+              echo "valid: $golden"
+            else
+              echo "::error::pyspdxtools refused $golden" >&2
+              status=1
+            fi
+          done
+          exit "$status"
+      - name: The SPDX reference implementation can fail
+        # Each probe breaks one rule of the specification text -- a File
+        # without a SHA-1, an undefined LicenseRef, a relationship to an
+        # element the document does not define -- and each must be refused,
+        # or the step above proved nothing.
+        run: |
+          set +e -u
+          status=0
+          for probe in testdata/spdx/known-bad-2.3/*.json; do
+            output=$(pyspdxtools -i "$probe" 2>&1)
+            result=$?
+            if [ "$result" -ne 1 ] || ! printf '%s\n' "$output" | grep -q "The document is invalid"; then
+              printf '%s\n' "$output" >&2
+              echo "::error::pyspdxtools gave $result, not a refusal, for the known-bad probe $probe" >&2
+              status=1
+            else
+              echo "refused, as it must be: $probe"
+            fi
+          done
+          exit "$status"
+
+  determinism:
+    name: Repeatable on ${{ matrix.name }}
+    strategy:
+      # Milestone 14 recorded that there was no Windows runner. That was true
+      # of the host it was written for and is not true of this one, so the
+      # claim that a Windows build produces the same document is checked here
+      # rather than declared unverified.
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            target: linux-amd64
+            name: Linux
+          - runner: ubuntu-24.04-arm
+            target: linux-arm64
+            name: Linux ARM
+          - runner: windows-latest
+            target: windows-amd64
+            name: Windows
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Two runs, one hash
+        # bash on the Windows runner too: the script is the same one developers
+        # run, and rewriting it per platform would test something else.
+        shell: bash
+        env:
+          SBOMB_DETERMINISM_KEEP: determinism-documents
+        run: scripts/determinism-check.sh > "determinism-${{ matrix.target }}.txt"
+      - name: Keep the hash
+        uses: actions/upload-artifact@v7
+        with:
+          name: determinism-${{ matrix.target }}
+          path: determinism-${{ matrix.target }}.txt
+      # The documents behind the hashes, so a disagreement between platforms can be
+      # diffed instead of guessed at. Named apart from determinism-*, which is
+      # the pattern determinism-compare merges.
+      - name: Keep the documents
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: documents-${{ matrix.target }}
+          path: determinism-documents/
+
+  determinism-compare:
+    name: Same on every platform
+    needs: determinism
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: determinism-*
+          merge-multiple: true
+      - name: Every platform agrees
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Each specification version is compared on its own. Two versions
+          # produce two different documents by design, so pooling their hashes
+          # would report that design as a portability failure. 2.3 and 3.0.1
+          # are SPDX; the version numbers of the two formats do not collide.
+          status=0
+          for version in 1.6 1.7 2.3 3.0.1; do
+            # Trailing carriage returns would make two identical hashes compare
+            # unequal, which is the one difference this job must not report.
+            hashes=$(grep "portable SBOM $version SHA-256:" determinism-*.txt | awk '{print $NF}' | tr -d '\r' | sort -u)
+            count=$(printf '%s\n' "$hashes" | wc -l)
+            if [ "$count" -ne 1 ]; then
+              echo "the platforms produced different $version documents:" >&2
+              grep -H "portable SBOM $version SHA-256:" determinism-*.txt >&2
+              status=1
+              continue
+            fi
+            printf 'matching portable SBOM %s SHA-256: %s\n' "$version" "$hashes"
+          done
+          exit "$status"
