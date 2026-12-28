@@ -890,7 +890,9 @@ func unresolvedObjects(graph *evidence.Graph, used []domain.Node, anchorResult *
 // hashUsedFiles reads and hashes the files the SBOM will contain. Only
 // evidence-selected files are read; the source tree is never walked
 // (section 23).
-func hashUsedFiles(files []domain.UsedFile, physical map[string]string, bounds limits.Config, logger *Logger,
+//
+// anchorRoots are the directories a symbolic link may lead into (section 7.6).
+func hashUsedFiles(files []domain.UsedFile, physical map[string]string, anchorRoots []string, bounds limits.Config, logger *Logger,
 	observe func(domain.FileID, []byte), digests []string, counters *Counters) ([]domain.UsedFile, []domain.Finding) {
 	findings := []domain.Finding{}
 	for index := range files {
@@ -917,6 +919,7 @@ func hashUsedFiles(files []domain.UsedFile, physical map[string]string, bounds l
 		files[index].SizeBytes = info.Size()
 	}
 	hashed := inventory.HashUsedFilesWithOptions(files, inventory.HashOptions{
+		Anchors: anchorRoots,
 		Resolve: func(id domain.FileID) string { return physical[id.Canonical()] },
 		// Section 22.10 rides on this read. The bytes are in memory because
 		// the digest needs them, so extraction is a look at what was read and
@@ -932,12 +935,14 @@ func hashUsedFiles(files []domain.UsedFile, physical map[string]string, bounds l
 			// the number a second discovery would double (section 32.6).
 			counters.HashedFiles++
 		}
-		if len(hashed[index].Hashes) == 0 && !hashed[index].Missing {
+		// files, not hashed: hashing marks what it refused as missing too, and
+		// asking for that mark here kept every refusal silent.
+		if len(hashed[index].Hashes) == 0 && !files[index].Missing {
 			findings = append(findings, domain.Finding{
 				ID:       "MISSING_FILE_HASH",
 				Severity: domain.SeverityWarning,
 				Subject:  domain.Subject{Kind: "file", Ref: hashed[index].ID.Canonical()},
-				Message:  "no hash could be computed for the file",
+				Message:  "the file was not read, so it has no hash: it cannot be opened, or a symbolic link leads out of every registered anchor",
 			})
 		}
 	}

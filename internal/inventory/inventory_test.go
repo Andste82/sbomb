@@ -81,7 +81,9 @@ func TestHashUsedFilesMatchesRawBytesAndMissingFile(t *testing.T) {
 
 	h1 := sha256.Sum256([]byte("hello\n"))
 	h2 := sha256.Sum256([]byte("hello\r\n"))
-	out := HashUsedFiles(files)
+	// The temporary directory lies behind a symbolic link on macOS, so the
+	// anchor has to be named for its files to be read.
+	out := HashUsedFilesWithOptions(files, HashOptions{Anchors: []string{dir}})
 	if len(out) != 3 {
 		t.Fatalf("expected 3 files, got %d", len(out))
 	}
@@ -121,6 +123,43 @@ func TestHashUsedFilesRejectsSymlinkEscapingAnchors(t *testing.T) {
 	allowed := HashUsedFilesWithOptions([]domain.UsedFile{file}, HashOptions{AllowUnanchoredReads: true, Resolve: byRelPath})[0]
 	if allowed.Missing || allowed.Hashes[HashAlgorithmSHA256] == "" {
 		t.Fatal("explicitly allowed unanchored symlink was not hashed")
+	}
+}
+
+// An anchor may lie behind a symbolic link itself: /var on macOS, a home
+// directory on another disk. Its files are inside it all the same, and a link
+// that leads out of it is still refused.
+func TestAnAnchorBehindASymlinkContainsItsFiles(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real")
+	if err := os.Mkdir(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for path, content := range map[string]string{
+		filepath.Join(real, "a.c"):        "a",
+		filepath.Join(dir, "outside.txt"): "secret",
+		filepath.Join(real, "target.c"):   "b",
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linked := filepath.Join(dir, "linked")
+	for link, target := range map[string]string{
+		linked:                          real,
+		filepath.Join(real, "inside.c"): filepath.Join(real, "target.c"),
+		filepath.Join(real, "escape.c"): filepath.Join(dir, "outside.txt"),
+	} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+	for name, readable := range map[string]bool{"a.c": true, "inside.c": true, "escape.c": false} {
+		file := domain.UsedFile{ID: domain.FileID{Anchor: "project", RelPath: filepath.Join(linked, name)}}
+		got := HashUsedFilesWithOptions([]domain.UsedFile{file}, HashOptions{Anchors: []string{linked}, Resolve: byRelPath})[0]
+		if hashed := got.Hashes[HashAlgorithmSHA256] != ""; hashed != readable {
+			t.Errorf("%s hashed = %v, want %v", name, hashed, readable)
+		}
 	}
 }
 

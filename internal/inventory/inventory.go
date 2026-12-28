@@ -65,6 +65,9 @@ type InventoryDump struct {
 const HashAlgorithmSHA256 = digest.SHA256
 
 type HashOptions struct {
+	// Anchors are the directories a symbolic link may lead into. A link whose
+	// target lies in none of them is not read (section 7.6). They are given
+	// as they appear in the evidence and may themselves lie behind a link.
 	Anchors              []string
 	AllowUnanchoredReads bool
 	// Resolve maps a file identity to where its bytes can be read. A canonical
@@ -186,6 +189,10 @@ func HashUsedFilesWithOptions(files []domain.UsedFile, options HashOptions) []do
 		return out
 	}
 
+	// Resolved once here: it costs a walk over the path, and the answer is the
+	// same for every file.
+	options.Anchors = resolveAnchors(options.Anchors)
+
 	// Results are written to a fixed index, so the output order does not
 	// depend on which worker finished first.
 	indexes := make(chan int)
@@ -268,22 +275,40 @@ func hashOne(file domain.UsedFile, options HashOptions) domain.UsedFile {
 	return clone
 }
 
+// resolveAnchors puts the anchors in the form EvalSymlinks gives the files that
+// are compared with them. An anchor behind a link -- /var on macOS, a home
+// directory on another disk -- otherwise contains none of its own files. On
+// Windows the same call expands an anchor registered as C:\Users\RUNNER~1. An
+// anchor that is not on this host has no file to compare and stays as it is.
+func resolveAnchors(anchors []string) []string {
+	out := make([]string, 0, len(anchors))
+	for _, anchor := range anchors {
+		if anchor == "" {
+			// Abs would turn it into the working directory.
+			continue
+		}
+		absolute, err := filepath.Abs(anchor)
+		if err != nil {
+			continue
+		}
+		if resolved, err := filepath.EvalSymlinks(absolute); err == nil {
+			absolute = resolved
+		}
+		out = append(out, absolute)
+	}
+	return out
+}
+
+// withinAnchor reports whether a resolved path lies in one of the anchors,
+// which resolveAnchors has prepared.
 func withinAnchor(path string, anchors []string) bool {
 	cleanPath, err := filepath.Abs(path)
 	if err != nil {
 		return false
 	}
 	for _, anchor := range anchors {
-		cleanAnchor, err := filepath.Abs(anchor)
-		if err != nil {
-			continue
-		}
-		// The path was resolved by EvalSymlinks, which on Windows also
-		// expands short names; an anchor registered as C:\Users\RUNNER~1
-		// is put in the same long form, or nothing below it ever matched.
-		// filepath.Rel already ignores case there.
-		cleanAnchor = longPath(cleanAnchor)
-		rel, err := filepath.Rel(cleanAnchor, cleanPath)
+		// filepath.Rel already ignores case on Windows.
+		rel, err := filepath.Rel(anchor, cleanPath)
 		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !pathmodel.IsAbsolute(rel) {
 			return true
 		}
