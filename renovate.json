@@ -21,6 +21,13 @@
       "matchStrings": ["GOVULNCHECK_VERSION: (?<currentValue>v\\S+)"],
       "depNameTemplate": "golang.org/x/vuln",
       "datasourceTemplate": "go"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/ci-code\\.yaml$/"],
+      "matchStrings": ["ACTIONLINT_VERSION: (?<currentValue>v\\S+)"],
+      "depNameTemplate": "github.com/rhysd/actionlint",
+      "datasourceTemplate": "go"
     }
   ]
 }

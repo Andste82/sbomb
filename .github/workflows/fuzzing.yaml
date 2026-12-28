@@ -1,0 +1,43 @@
+name: Fuzzing
+
+# Feeds random and damaged input to every parser that reads files of somebody
+# else's build. Weekly, because it takes half an hour and what it finds rarely
+# belongs to the pull request at hand. A pull request that changes the fuzzing
+# itself runs every target briefly, to show that they still start.
+on:
+  schedule:
+    - cron: '47 4 * * 3'
+  pull_request:
+    paths:
+      - .github/workflows/fuzzing.yaml
+      - scripts/fuzz-all.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  parsers:
+    name: Parsers survive bad input
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Every fuzz target
+        run: scripts/fuzz-all.sh ${{ github.event_name == 'pull_request' && '5s' || '60s' }}
+      # Go writes the input that failed into testdata/fuzz. Committed there, it
+      # is the regression test for the fix.
+      - name: Keep the inputs that failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: failing-inputs
+          path: '**/testdata/fuzz/**'
+          if-no-files-found: ignore

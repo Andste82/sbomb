@@ -107,6 +107,8 @@ job goes into the file whose question it answers.
 |---|---|
 | Build and test | Builds without network, compares `vendor/` with the modules `go.mod` names, vets, tests and formats; proves ordinary source changes remain buildable and clean. |
 | Tests on Windows | Runs the whole test suite on a Windows host; sbomb reads evidence written on one platform while it runs on another, and a path rule that holds on Linux can fail there. A test that cannot mean anything on Windows skips and says why. |
+| Tests on macOS | The same on macOS, for which two binaries are released. Runs on `main` and for a release, not on pull requests: GitHub has few Macs, and waiting for one would hold up every pull request. |
+| Workflows are valid | Runs `actionlint` over the workflow files; catches a mistake in `release.yaml` before the release that would run it. |
 | Race conditions | Runs with cgo and the race detector; checks concurrent evidence collection for data races. |
 | Speed and memory | Measures the 10,000-translation-unit case against its time and memory limits; catches scalability regressions. The same case is measured as SPDX 3.0.1 and as SPDX 2.3 too, and blocks as well. |
 | Docs match the code | Checks generated catalogues and loads documented configs; prevents docs from describing unsupported behavior. |
@@ -140,6 +142,7 @@ job goes into the file whose question it answers.
 | Workflow | File | Runs on | Job | Checks and purpose |
 |---|---|---|---|---|
 | Vulnerabilities | `govulncheck.yaml` | `main`, pull request, weekly | Scan | Looks for known vulnerabilities the code reaches, the Go standard library included, once per released operating system; weekly too, because they are published without a commit here. |
+| Fuzzing | `fuzzing.yaml` | weekly; pull request, when it touches the fuzzing itself | Parsers survive bad input | Runs `scripts/fuzz-all.sh`, which feeds random and damaged input to every parser for a minute each; keeps an input that failed, to be committed as a regression test. |
 | SPDX license list | `spdx-drift.yaml` | weekly; pull request, when it touches the license table | Up to date | Runs `spdxgen --check` against the latest SPDX license list release; the weekly run opens an issue when the embedded table is behind, or updates the open one, so known licenses do not become `NOASSERTION` unnoticed. |
 | Website | `pages.yaml` | `main`, when the install scripts or `docs/site` change | Publish | Checks both install scripts parse, then publishes them with the configuration schema to GitHub Pages; keeps the install URL stable and the served copy equal to the tree. |
 | Release | `release.yaml` | `v*` tag | CI | Runs all of CI for the tagged commit; nothing is published unless it is green. |

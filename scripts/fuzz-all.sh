@@ -2,11 +2,25 @@
 set -eu
 
 duration=${1:-60s}
+failed=
+script=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
+cd "$(dirname "$script")/.."
+
+# The list below is written by hand, and four targets were once missing from
+# it. A target that is not listed stops the script before anything runs.
+defined=$(find cmd internal tools test -name '*_test.go' -exec grep -h '^func Fuzz' {} + | wc -l)
+listed=$(grep -c '^run \./' "$script")
+if [ "$defined" -ne "$listed" ]; then
+	echo "fuzz-all.sh lists $listed fuzz targets, the code defines $defined" >&2
+	exit 1
+fi
 
 run() {
 	package=$1
 	name=$2
-	go test "$package" -run '^$' -fuzz="^${name}$" -fuzztime="$duration"
+	echo "== $package $name"
+	# One failure must not keep the targets after it from running.
+	go test "$package" -run '^$' -fuzz="^${name}$" -fuzztime="$duration" || failed="$failed $package:$name"
 }
 
 run ./internal/adapters/depfiles FuzzParse
@@ -57,3 +71,15 @@ run ./internal/adapters/pkgmanager FuzzPkgConfig
 # tree, which section 30 calls untrusted input -- and what it stores has to be
 # a verbatim substring of what it was handed.
 run ./internal/license FuzzCopyright
+
+# The remaining manifest readers of the package managers, and the reader of
+# the command list Ninja prints.
+run ./internal/adapters/pkgmanager FuzzCMSISPack
+run ./internal/adapters/pkgmanager FuzzMesonWrap
+run ./internal/adapters/pkgmanager FuzzRootManifests
+run ./internal/adapters/compiledb FuzzParseNinjaCommands
+
+if [ -n "$failed" ]; then
+	echo "fuzzing found a failure in:$failed" >&2
+	exit 1
+fi
