@@ -177,6 +177,11 @@ func TestRegenCheckRequiresHarvestedFossSources(t *testing.T) {
 	if err != nil {
 		t.Skip("bash is required to run the corpus check")
 	}
+	// regen.sh uses associative arrays. macOS ships bash 3.2, which has none,
+	// and the corpus is regenerated in the devcontainer.
+	if err := exec.Command(bash, "-c", "declare -A probe").Run(); err != nil {
+		t.Skip("the corpus check needs bash 4 or later")
+	}
 	stand := t.TempDir()
 	scriptDir := filepath.Join(stand, "tools", "fixtures")
 	if err := os.MkdirAll(scriptDir, 0o755); err != nil {

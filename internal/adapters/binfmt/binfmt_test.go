@@ -44,6 +44,9 @@ func TestInspectCurrentTestBinary(t *testing.T) {
 }
 
 func TestInspectDynamicELF(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("/bin/ls is a Mach-O file on macOS")
+	}
 	path := "/bin/ls"
 	if _, err := os.Stat(path); err != nil {
 		t.Skip("host has no /bin/ls")
