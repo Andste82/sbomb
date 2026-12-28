@@ -66,6 +66,8 @@ go test -count=1 -tags e2e ./test/...      # needs a real toolchain
 tools/fixtures/regen.sh --check
 scripts/determinism-check.sh
 go run ./tools/findingsdoc --check
+go run ./tools/propertydoc --check
+go run ./tools/docexamples
 go run ./tools/spdxgen --check             # needs network; informational
 ```
 
@@ -112,20 +114,14 @@ Pushing the tag starts `release.yaml`, which runs all of CI for the tagged
 commit and, only when that is green, creates the GitHub release and uploads the
 artifacts. There is no draft step and no undo.
 
-```bash
-git push
-git push origin v0.10.0
-```
-
-The repository is private, so `gh` is not installed in the devcontainer and the
-push needs the token from `.devcontainer/.env` through an inline credential
-helper. **The token must never be written to `.git/config`, `~/.git-credentials`,
-a command line, or any output.**
+`gh` is installed in the devcontainer and logged in through `GITHUB_TOKEN`
+(`gh auth status`). Git borrows that login for the one command, so the token
+is never written to `.git/config`, `~/.git-credentials`, a command line or any
+output. Push `main` first, then the tag:
 
 ```bash
-set -a; . .devcontainer/.env; set +a
-git -c credential.helper='!f(){ echo "username=x-access-token"; echo "password=$GITHUB_TOKEN"; }; f' push
-git -c credential.helper='!f(){ echo "username=x-access-token"; echo "password=$GITHUB_TOKEN"; }; f' push origin v0.10.0
+git -c credential.helper= -c credential.helper='!gh auth git-credential' push origin main
+git -c credential.helper= -c credential.helper='!gh auth git-credential' push origin v0.10.0
 ```
 
 **The tagged commit has to reach `main` unchanged.** If the release goes
@@ -153,26 +149,27 @@ Linux and Windows and checks it produces the right components from the
 committed fixture.
 
 ```bash
-set -a; . .devcontainer/.env; set +a
-curl -sS -H "Authorization: Bearer $GITHUB_TOKEN" \
-  "https://api.github.com/repos/Andste82/sbomb/actions/runs?per_page=10" |
-  python3 -c "
-import json,sys
-for r in json.load(sys.stdin)['workflow_runs'][:8]:
-    print(r['name'], r['head_branch'], r['status'], r['conclusion'])
-"
+gh run list --workflow release.yaml --limit 3
+gh run watch <run-id>
 ```
+
+**A macOS job that is cancelled after 15 minutes without a single step** never
+got a runner: GitHub had no free Mac. Nothing is published yet and nothing is
+broken. Start it again, as often as it takes, and the release continues from
+there:
+
+```bash
+gh run rerun <run-id> --failed
+```
+
+A job that did run and failed is a real failure. Do not rerun it in the hope of
+green; read its log first.
 
 Then confirm the release carries all twelve assets:
 
 ```bash
-curl -sS -H "Authorization: Bearer $GITHUB_TOKEN" \
-  "https://api.github.com/repos/Andste82/sbomb/releases/tags/v0.10.0" |
-  python3 -c "
-import json,sys; d=json.load(sys.stdin)
-print(d['name'], d['html_url'])
-for a in d['assets']: print(' -', a['name'], a['size'])
-"
+gh release view v0.10.0 --json name,url,assets \
+  -q '.name, .url, (.assets[] | "\(.name) \(.size)")'
 ```
 
 Report the URL and the asset list. A release whose workflows are red is not
@@ -194,9 +191,9 @@ Each of these cost a release, and each is now checked above.
   the release it downloads; then, on `release: published`, it never started at
   all, because GitHub does not run workflows from events the default token
   created. It is called by `release.yaml` now.
-- **An unauthenticated asset download answers 404, not 403,** while the
-  repository is private — which reads like a missing tag. The composite action
-  takes a token for that reason.
+- **An unauthenticated asset download answers 404, not 403,** from a private
+  repository — which reads like a missing tag. This one was private then and is
+  public now; the composite action still takes a token for a private fork.
 - **v0.13.0 ended up tagged on a commit that is not on `main`.** The release
   went out from a branch, and the pull request that brought it to `main` was
   merged with rebase. The content arrived; the commit did not. `git describe`
