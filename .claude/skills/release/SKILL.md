@@ -108,8 +108,9 @@ with `git reset --soft` rather than leaving it.
 
 ## 5. Push — this publishes
 
-Pushing the tag starts `release.yaml`, which creates the GitHub release and
-uploads the artifacts. There is no draft step and no undo.
+Pushing the tag starts `release.yaml`, which runs all of CI for the tagged
+commit and, only when that is green, creates the GitHub release and uploads the
+artifacts. There is no draft step and no undo.
 
 ```bash
 git push
@@ -145,8 +146,9 @@ from `main` instead and let it settle there.
 
 ## 6. Verify what CI actually published
 
-Three workflows run on the tag: `ci`, `determinism` and `release`. `release`
-publishes and then calls `smoke-test`, which downloads the published binary on
+One workflow runs on the tag: Release. It calls CI first and publishes only
+when CI is green; a red CI means there is no release. After publishing it calls
+`smoke-test.yaml` (Try it out), which downloads the published binary on
 Linux and Windows and checks it produces the right components from the
 committed fixture.
 

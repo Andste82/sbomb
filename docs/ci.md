@@ -86,7 +86,7 @@ A job never repeats the name of its workflow, and says what it checks rather
 than which command it runs.
 
 Every workflow follows the same rules. CI runs for every
-pull request, for `main` once it has moved and for every release tag, not for
+pull request and for `main` once it has moved, not for
 every push to every branch, which used to start the same jobs twice for a pull
 request. A newer push to a pull request cancels the run it supersedes; every
 other run has a group of its own, so each commit on `main` gets its
@@ -105,7 +105,7 @@ job goes into the file whose question it answers.
 
 | Job | Checks and purpose |
 |---|---|
-| Build and test | Builds with and without network, vets, tests and formats; proves ordinary source changes remain buildable and clean. |
+| Build and test | Builds without network, compares `vendor/` with the modules `go.mod` names, vets, tests and formats; proves ordinary source changes remain buildable and clean. |
 | Tests on Windows | Runs the whole test suite on a Windows host; sbomb reads evidence written on one platform while it runs on another, and a path rule that holds on Linux can fail there. A test that cannot mean anything on Windows skips and says why. |
 | Race conditions | Runs with cgo and the race detector; checks concurrent evidence collection for data races. |
 | Speed and memory | Measures the 10,000-translation-unit case against its time and memory limits; catches scalability regressions. The same case is measured as SPDX 3.0.1 and as SPDX 2.3 too, and blocks as well. |
@@ -142,7 +142,8 @@ job goes into the file whose question it answers.
 | Vulnerabilities | `govulncheck.yaml` | `main`, pull request, weekly | Scan | Looks for known vulnerabilities the code reaches, the Go standard library included, once per released operating system; weekly too, because they are published without a commit here. |
 | SPDX license list | `spdx-drift.yaml` | weekly; pull request, when it touches the license table | Up to date | Runs `spdxgen --check` against the latest SPDX license list release; the weekly run opens an issue when the embedded table is behind, or updates the open one, so known licenses do not become `NOASSERTION` unnoticed. |
 | Website | `pages.yaml` | `main`, when the install scripts or `docs/site` change | Publish | Checks both install scripts parse, then publishes them with the configuration schema to GitHub Pages; keeps the install URL stable and the served copy equal to the tree. |
-| Release | `release.yaml` | `v*` tag | Publish | Rebuilds five targets, validates versions, checksums and self-SBOMs, then publishes; protects the release artifact set. |
+| Release | `release.yaml` | `v*` tag | CI | Runs all of CI for the tagged commit; nothing is published unless it is green. |
+| | | | Publish | Rebuilds five targets, validates versions, checksums and self-SBOMs, then publishes; protects the release artifact set. |
 | | | | Try it out | Calls the workflow below with the new release. |
 | Try a release | `smoke-test.yaml` | called by Release | Run on Linux, Windows | Downloads and runs the published binaries on Linux and Windows; catches packaging or upload errors source CI cannot see. |
 | | | | Same on both platforms | Compares the published platform SBOMs; confirms the release behaves consistently outside the build runner. |

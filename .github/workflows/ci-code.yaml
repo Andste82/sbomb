@@ -4,6 +4,10 @@ name: Code
 # Called by ci.yaml, which says when it runs.
 on:
   workflow_call:
+    inputs:
+      ref:
+        description: What to check; empty is the commit that started the run
+        type: string
 
 permissions:
   contents: read
@@ -17,13 +21,22 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Builds without network
         run: go build -mod=vendor ./...
-      - name: Builds
-        run: go build ./...
+      # Every build here uses vendor/, the release binaries included, and
+      # neither the build nor go mod verify notices an edit in it.
+      - name: Vendored code is what go.mod names
+        run: |
+          go mod vendor -o "$RUNNER_TEMP/vendor"
+          if ! diff -r vendor "$RUNNER_TEMP/vendor"; then
+            echo "::error::vendor/ differs from the modules in go.mod; run go mod vendor" >&2
+            exit 1
+          fi
       - name: Vets clean
         run: go vet ./...
       - name: Tests pass
@@ -50,6 +63,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -67,6 +82,8 @@ jobs:
       CGO_ENABLED: 1
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -83,6 +100,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -113,6 +132,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod

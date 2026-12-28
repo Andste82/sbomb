@@ -4,6 +4,10 @@ name: Installation
 # Called by ci.yaml, which says when it runs.
 on:
   workflow_call:
+    inputs:
+      ref:
+        description: What to check; empty is the commit that started the run
+        type: string
 
 permissions:
   contents: read
@@ -26,6 +30,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
       - name: Clean, and parses as POSIX sh
         if: runner.os == 'Linux'
         run: |
@@ -110,6 +116,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
       - name: Installs the latest release
         shell: pwsh
         run: |
@@ -133,6 +141,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
